@@ -1,0 +1,31 @@
+package toolchain_test
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"path/filepath"
+
+	"github.com/tmc/golean/toolchain"
+)
+
+func ExampleToolchain_Command() {
+	t := toolchain.Toolchain{Root: "/opt/lean"}
+	cmd := t.Command(context.Background(), "lean", "--version")
+	fmt.Println(filepath.Base(cmd.Path), cmd.Args[1])
+	// Output: lean --version
+}
+
+func ExampleProject() {
+	t, err := toolchain.Project(context.Background(), ".")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(t.Profile.Release)
+}
+
+func ExampleInspect() {
+	_, err := toolchain.Inspect(context.Background(), "nightly")
+	fmt.Println(err)
+	// Output: expected an exact Lean 4 release, got "nightly"
+}

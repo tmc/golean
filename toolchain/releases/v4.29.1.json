@@ -1,0 +1,22 @@
+{
+  "headers": {
+    "lean/config.h": "9db920de13a0936da07bf8c32cb5103774323a6570b63adcfd4d0aa4d99436c9",
+    "lean/lean.h": "2e481a0dac7215eb16123eaef97298ae5a6d0bd0c28c534c2818e2d2f2a28efc",
+    "lean/mimalloc.h": "55c84879fd326e866ba8e61e245343d3b09bf3c9defcced1a6667b5beb51ab97",
+    "lean/version.h": "dc5893689f9e093af14cfa567f125e712dcd206ec812709e5183663f1429d372"
+  },
+  "lake": "Lake version 5.0.0-src+f72c35b (Lean version 4.29.1)",
+  "platform": "darwin-arm64",
+  "revision": "f72c35b3f637c8c6571d353742168ab66cc22c00",
+  "release": "v4.29.1",
+  "counter": "legacy",
+  "retire": [
+    "lean_run_main"
+  ],
+  "unavailable": [
+    "lean_alloc_small",
+    "lean_free_small",
+    "lean_small_mem_size",
+    "lean_st_ref_reset"
+  ]
+}

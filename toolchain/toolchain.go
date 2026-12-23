@@ -1,0 +1,144 @@
+package toolchain
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+//go:embed releases/*.json
+var profiles embed.FS
+
+var exact = regexp.MustCompile(`^v4\.[0-9]+\.[0-9]+(-rc[0-9]+)?$`)
+
+// Profile records the inputs for generating bindings on one target.
+type Profile struct {
+	Release     string            `json:"release"`
+	Revision    string            `json:"revision"`
+	Platform    string            `json:"platform"`
+	Lake        string            `json:"lake"`
+	Headers     map[string]string `json:"headers"`
+	Counter     string            `json:"counter,omitempty"`
+	Retire      []string          `json:"retire,omitempty"`
+	Unavailable []string          `json:"unavailable,omitempty"`
+}
+
+// Toolchain is a checked installation. Obtain one with Open or Project.
+type Toolchain struct {
+	Root    string
+	Profile Profile
+}
+
+// Command constructs a command using this installation. Set Dir before
+// running it. Only tools from the selected bin directory are accepted.
+func (t Toolchain) Command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, filepath.Join(t.Root, "bin", name), args...)
+	if !filepath.IsAbs(t.Root) || filepath.Base(name) != name || name == ".." || name == "." || name == "" {
+		cmd.Err = fmt.Errorf("invalid toolchain command %q", name)
+	}
+	for _, s := range os.Environ() {
+		k, _, _ := strings.Cut(s, "=")
+		if k == "PATH" || k == "ELAN_TOOLCHAIN" || k == "PWD" || strings.HasPrefix(k, "LEAN_") || strings.HasPrefix(k, "LAKE_") || strings.HasPrefix(k, "DYLD_") || strings.HasPrefix(k, "LD_") {
+			continue
+		}
+		cmd.Env = append(cmd.Env, s)
+	}
+	cmd.Env = append(cmd.Env, "LEAN_SYSROOT="+t.Root, "PATH="+filepath.Join(t.Root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return cmd
+}
+
+// Inspect reads metadata for a candidate from the local elan installation.
+// It does not approve that candidate for use.
+func Inspect(ctx context.Context, label string) (Toolchain, error) {
+	if !exact.MatchString(label) {
+		return Toolchain{}, fmt.Errorf("expected an exact Lean 4 release, got %q", label)
+	}
+	home := os.Getenv("ELAN_HOME")
+	if home == "" {
+		dir, err := os.UserHomeDir()
+		if err != nil {
+			return Toolchain{}, err
+		}
+		home = filepath.Join(dir, ".elan")
+	}
+	root, err := filepath.Abs(filepath.Join(home, "toolchains", "leanprover--lean4---"+label))
+	if err != nil {
+		return Toolchain{}, err
+	}
+	t := Toolchain{Root: root}
+	p := Profile{Release: label, Platform: runtime.GOOS + "-" + runtime.GOARCH, Headers: make(map[string]string)}
+	for _, q := range []struct {
+		tool, flag string
+		dest       *string
+	}{{"lean", "--short-version", &p.Release}, {"lean", "--githash", &p.Revision}, {"lake", "--version", &p.Lake}} {
+		out, err := t.Command(ctx, q.tool, q.flag).Output()
+		if err != nil {
+			return Toolchain{}, fmt.Errorf("%s %s: %w", label, q.tool, err)
+		}
+		*q.dest = strings.TrimSpace(string(out))
+	}
+	if "v"+p.Release != label || !strings.Contains(p.Lake, "(Lean version "+p.Release+")") || !regexp.MustCompile("^[a-f0-9]{40}$").MatchString(p.Revision) {
+		return Toolchain{}, fmt.Errorf("inconsistent Lean installation %s", root)
+	}
+	p.Release = label
+	for _, h := range []string{"lean/config.h", "lean/lean.h", "lean/mimalloc.h", "lean/version.h"} {
+		data, err := os.ReadFile(filepath.Join(root, "include", h))
+		if err != nil {
+			return Toolchain{}, err
+		}
+		p.Headers[h] = fmt.Sprintf("%x", sha256.Sum256(data))
+		if h == "lean/lean.h" && !strings.Contains(string(data), "#define LEAN_RC_STICKY ") {
+			p.Counter = "legacy"
+		}
+	}
+	t.Profile = p
+	return t, nil
+}
+
+// Open checks an exact release against the reviewed, embedded profile.
+func Open(ctx context.Context, label string) (Toolchain, error) {
+	if !exact.MatchString(label) {
+		return Toolchain{}, fmt.Errorf("invalid release %q", label)
+	}
+	b, err := profiles.ReadFile("releases/" + label + ".json")
+	if err != nil {
+		return Toolchain{}, fmt.Errorf("unsupported Lean release %s", label)
+	}
+	var want Profile
+	if err := json.Unmarshal(b, &want); err != nil {
+		return Toolchain{}, err
+	}
+	t, err := Inspect(ctx, label)
+	if err != nil {
+		return Toolchain{}, err
+	}
+	t.Profile.Retire = want.Retire
+	t.Profile.Unavailable = want.Unavailable
+	if !reflect.DeepEqual(t.Profile, want) {
+		return Toolchain{}, fmt.Errorf("%s installation differs from reviewed profile for %s", label, want.Platform)
+	}
+	return t, nil
+}
+
+// Project opens the exact release named by dir/lean-toolchain.
+func Project(ctx context.Context, dir string) (Toolchain, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "lean-toolchain"))
+	if err != nil {
+		return Toolchain{}, err
+	}
+	pin := strings.TrimSpace(string(b))
+	label, ok := strings.CutPrefix(pin, "leanprover/lean4:")
+	if !ok {
+		return Toolchain{}, fmt.Errorf("invalid lean-toolchain %q", pin)
+	}
+	return Open(ctx, label)
+}
