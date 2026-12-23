@@ -5,13 +5,16 @@
 // @[export name] compiles to a C function called name. Build a Lean module
 // into a shared library with
 //
-//	lean -c Foo.c Foo.lean
-//	leanc -DLEAN_EXPORTING -shared -o libfoo.dylib Foo.c \
+//	scratch=$(mktemp -d)
+//	lean -c "$scratch/Foo.c" Foo.lean
+//	leanc -DLEAN_EXPORTING -shared -o libfoo.dylib "$scratch/Foo.c" \
 //		-L"$(lean --print-libdir)" -lleanshared -Wl,-rpath,"$(lean --print-libdir)"
+//	rm "$scratch/Foo.c"
+//	rmdir "$scratch"
 //
 // then open it, bind its functions and initialize the runtime once:
 //
-//	lib, err := lean.Open("libfoo.dylib")
+//	lib, err := lean.Open("./libfoo.dylib")
 //	...
 //	var greet func(lean.Object) lean.Object
 //	err = lib.Func(&greet, "foo_greet")

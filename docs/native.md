@@ -10,9 +10,12 @@ Build the module into a shared library. `-DLEAN_EXPORTING` makes the
 exported functions visible; leanc hides them otherwise.
 
 ```sh
-lean -c Foo.c Foo.lean
-leanc -DLEAN_EXPORTING -fPIC -shared -o libfoo.dylib Foo.c \
+scratch=$(mktemp -d)
+lean -c "$scratch/Foo.c" Foo.lean
+leanc -DLEAN_EXPORTING -fPIC -shared -o libfoo.dylib "$scratch/Foo.c" \
 	-L"$(lean --print-libdir)" -lleanshared -Wl,-rpath,"$(lean --print-libdir)"
+rm "$scratch/Foo.c"
+rmdir "$scratch"
 ```
 
 Call it from Go:
