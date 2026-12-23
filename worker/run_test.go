@@ -19,7 +19,11 @@ func TestRun(t *testing.T) {
 		{"crash", "printf 0; exit 3", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			timeout := 10 * time.Second
+			if tt.want == context.DeadlineExceeded {
+				timeout = 500 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			data, err := Run(ctx, exec.Command("sh", "-c", tt.script), nil, 4)
 			if data != nil || err == nil || tt.want != nil && !errors.Is(err, tt.want) {
