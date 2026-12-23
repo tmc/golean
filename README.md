@@ -11,8 +11,10 @@ through the Lean runtime in `libleanshared`, via
   functions selected from headers pinned at Lean `v4.36.0` by
   `github.com/tmc/libgen/cmd/gen-lean`.
 
-**Experimental.** The API may change, and the bindings match one Lean
-release: `Initialize` refuses any other runtime.
+**Experimental.** The API may change. Only load trusted libraries built
+for the pinned release. `Initialize` checks the release after loading
+and starting the runtime. The native example has run on macOS arm64 and
+Linux arm64. Linux amd64 is experimental and unqualified.
 
 ## Install
 
