@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
+	"github.com/tmc/golean/worker"
 )
 
 //go:embed driver.lean
@@ -39,8 +41,9 @@ func Describe(ctx context.Context, t toolchain.Toolchain, dir, root string) (jso
 	}
 	nonce := rand.Text()
 	cmd := lake.Command(ctx, t, dir, "env", "lean", "--run", path, root)
-	cmd.Stdin = strings.NewReader(nonce + "\n")
-	out, err := cmd.CombinedOutput()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	out, err := worker.Run(ctx, cmd, []byte(nonce+"\n"), 64<<20)
 	if err != nil {
 		return nil, fmt.Errorf("Lean driver: %w\n%s", err, out)
 	}
@@ -66,4 +69,18 @@ func description(out, nonce string) (json.RawMessage, error) {
 		return nil, errors.New("missing Lean description")
 	}
 	return data, nil
+}
+
+//go:embed ir.go
+var irSource []byte
+
+//go:embed record.go
+var recordSource []byte
+
+//go:embed describe.go
+var describeSource []byte
+
+// InspectorHash covers the Lean driver and Go inspection and decoding code.
+func InspectorHash() [32]byte {
+	return sha256.Sum256([]byte(fmt.Sprintf("%x:%x:%x:%x", DriverHash(), sha256.Sum256(irSource), sha256.Sum256(recordSource), sha256.Sum256(describeSource))))
 }

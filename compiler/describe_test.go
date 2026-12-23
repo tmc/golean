@@ -29,3 +29,8 @@ func ExampleDriverHash() {
 	fmt.Println(len(DriverHash()))
 	// Output: 32
 }
+
+func ExampleInspectorHash() {
+	fmt.Println(len(InspectorHash()))
+	// Output: 32
+}

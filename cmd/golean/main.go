@@ -13,10 +13,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/golean/compiler"
 	"github.com/tmc/golean/toolchain"
 )
 
 const usage = `usage: golean doctor [dir] [native]
+       golean inspect module [dir]
        golean check [v4.x.y]
        golean add v4.x.y
        golean diff old/surface.json new/surface.json
@@ -31,6 +33,28 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) >= 2 && len(args) <= 3 && args[0] == "inspect" {
+		dir := "."
+		if len(args) == 3 {
+			dir = args[2]
+		}
+		root, err := toolchain.Find(dir)
+		if err != nil {
+			return err
+		}
+		tc, err := toolchain.Project(ctx, root)
+		if err != nil {
+			return err
+		}
+		r, err := compiler.Inspect(ctx, tc, root, args[1])
+		if err != nil {
+			return err
+		}
+		if _, err := r.Decode(); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
 	if len(args) > 0 && args[0] == "doctor" {
 		return doctor(ctx, args[1:])
 	}
