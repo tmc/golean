@@ -1,0 +1,248 @@
+package lean
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"github.com/tmc/golean/liblean"
+)
+
+// ErrInitialized is returned by Initialize after its first call: the Lean
+// runtime accepts module initializers only once per process.
+var ErrInitialized = errors.New("lean: runtime already initialized")
+
+var (
+	mu          sync.Mutex
+	shared      uintptr // libleanshared handle
+	initialized bool
+
+	initRuntime   func()
+	initInit      func(uint8) Object
+	ioErrToString func(Object) Object
+)
+
+// Load opens libleanshared. With an empty path it uses LEAN_LIB_PATH, or
+// else asks the lean on PATH for its library directory.
+//
+// Load does not start the runtime; call Initialize for that.
+func Load(path string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if shared != 0 {
+		return nil
+	}
+	if path == "" {
+		p, err := findLibrary()
+		if err != nil {
+			return err
+		}
+		path = p
+	}
+	if err := liblean.Load(path); err != nil {
+		return fmt.Errorf("lean: %w", err)
+	}
+	h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return fmt.Errorf("lean: open %s: %w", path, err)
+	}
+	// These are not declared in lean.h: Lean's emitted C declares the
+	// first two itself, and lean_io_error_to_string is an @[export]
+	// function of Lean's core library.
+	for _, s := range []struct {
+		fn   any
+		name string
+	}{
+		{&initRuntime, "lean_initialize_runtime_module"},
+		{&initInit, "initialize_Init"},
+		{&ioErrToString, "lean_io_error_to_string"},
+	} {
+		if err := register(h, s.fn, s.name); err != nil {
+			return err
+		}
+	}
+	shared = h
+	return nil
+}
+
+func findLibrary() (string, error) {
+	if p := os.Getenv("LEAN_LIB_PATH"); p != "" {
+		return p, nil
+	}
+	out, err := exec.Command("lean", "--print-libdir").Output()
+	if err != nil {
+		return "", fmt.Errorf("lean: locate libleanshared: set LEAN_LIB_PATH or put lean on PATH: %w", err)
+	}
+	name := "libleanshared.so"
+	if runtime.GOOS == "darwin" {
+		name = "libleanshared.dylib"
+	}
+	return filepath.Join(strings.TrimSpace(string(out)), name), nil
+}
+
+func register(h uintptr, fn any, name string) error {
+	if _, err := purego.Dlsym(h, name); err != nil {
+		return fmt.Errorf("lean: symbol %s: %w", name, err)
+	}
+	purego.RegisterLibFunc(fn, h, name)
+	return nil
+}
+
+// A Library is a shared library of compiled Lean code, such as one built
+// from a Lean package with lean -c and leanc -shared -DLEAN_EXPORTING.
+type Library struct {
+	path   string
+	handle uintptr
+}
+
+// Open opens the Lean shared library at path. It calls Load first if
+// libleanshared is not open yet.
+func Open(path string) (*Library, error) {
+	if err := Load(""); err != nil {
+		return nil, err
+	}
+	h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, fmt.Errorf("lean: open %s: %w", path, err)
+	}
+	return &Library{path: path, handle: h}, nil
+}
+
+// Func binds the C function named name in l to fptr, a pointer to a Go
+// function variable, as purego.RegisterLibFunc does. Functions declared
+// with @[export name] in Lean have exactly that C name.
+func (l *Library) Func(fptr any, name string) error {
+	return register(l.handle, fptr, name)
+}
+
+// A Module names a Lean module compiled into a Library. Initialize runs
+// its initializer, initialize_<Name>; the name of module Foo.Bar is
+// "Foo_Bar".
+type Module struct {
+	Library *Library
+	Name    string
+}
+
+// Initialize starts the Lean runtime and runs the initializer of each
+// module. It must be called once, before calling any Lean code, with
+// every module the process will use: Lean rejects module initialization
+// after the first call. It also starts Lean's task manager.
+//
+// Initialize fails if the loaded runtime is not the release whose headers
+// liblean was generated from.
+func Initialize(mods ...Module) error {
+	if err := Load(""); err != nil {
+		return err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if initialized {
+		return ErrInitialized
+	}
+	initialized = true
+
+	initRuntime()
+	if err := ioResult(initInit(1)); err != nil {
+		return fmt.Errorf("lean: initialize Init: %w", err)
+	}
+	v, err := versionLocked()
+	if err != nil {
+		return err
+	}
+	if err := checkVersion(v); err != nil {
+		return err
+	}
+	for _, m := range mods {
+		var init func(uint8) Object
+		if err := m.Library.Func(&init, "initialize_"+m.Name); err != nil {
+			return err
+		}
+		if err := ioResult(init(1)); err != nil {
+			return fmt.Errorf("lean: initialize %s: %w", m.Name, err)
+		}
+	}
+	if err := liblean.IoMarkEndInitialization(); err != nil {
+		return err
+	}
+	return liblean.InitTaskManager()
+}
+
+// Version returns the version of the loaded Lean runtime, such as
+// "4.36.0". It is valid only after Initialize.
+func Version() (string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if !initialized {
+		return "", errors.New("lean: Version before Initialize")
+	}
+	return versionLocked()
+}
+
+// versionLocked reads Lean.versionString, a String constant that
+// initialize_Init sets. lean.h's version functions are inline and report
+// the version a caller was compiled against, not the one loaded.
+func versionLocked() (string, error) {
+	addr, err := purego.Dlsym(shared, "l_Lean_versionString")
+	if err != nil {
+		return "", fmt.Errorf("lean: runtime version: %w", err)
+	}
+	o := *(*Object)(*(*unsafe.Pointer)(unsafe.Pointer(&addr)))
+	if o == 0 || IsScalar(o) || Tag(o) != TagString {
+		return "", errors.New("lean: runtime version is not initialized")
+	}
+	return String(o), nil
+}
+
+// An Error is a Lean IO.Error, as an IO result carries it.
+type Error struct {
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// IOResult returns the value of the IO result r, which it consumes, or the
+// error r carries. The caller owns the returned value.
+func IOResult(r Object) (Object, error) {
+	if Tag(r) == 0 {
+		v := Field(r, 0)
+		Inc(v)
+		Dec(r)
+		return v, nil
+	}
+	return 0, ioError(r)
+}
+
+func ioResult(r Object) error {
+	v, err := IOResult(r)
+	if err == nil {
+		Dec(v)
+	}
+	return err
+}
+
+func ioError(r Object) error {
+	e := Field(r, 0)
+	Inc(e)
+	Dec(r)
+	s := ioErrToString(e) // consumes e
+	defer Dec(s)
+	return &Error{Message: String(s)}
+}
+
+// checkVersion reports an error unless v, the runtime's Lean version, is
+// exactly the release the bindings were generated from. Object layouts and
+// exported functions change between releases, including release
+// candidates and patch releases.
+func checkVersion(v string) error {
+	if want := strings.TrimPrefix(liblean.HeaderRelease, "v"); v != want {
+		return fmt.Errorf("lean: runtime is Lean %q, bindings are for %s", v, want)
+	}
+	return nil
+}
