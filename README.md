@@ -18,12 +18,13 @@ Linux arm64. Linux amd64 is experimental and unqualified.
 
 ## Install
 
-Use Go 1.26 or later, elan and a C toolchain. From the module root,
-install the pinned Lean release and the CLI. Put GOBIN (by default
+Use Go 1.26 or later, elan and a C toolchain. Install Lean 4.36.0 with
+elan if needed. From the module root,
+check the pinned Lean release and install the CLI. Put GOBIN (by default
 GOPATH/bin) on PATH. The CLI and library build without a generator.
 
 ```sh
-elan toolchain install leanprover/lean4:v4.36.0
+lean --version
 go install ./cmd/golean
 golean check
 ```
