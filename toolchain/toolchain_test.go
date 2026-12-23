@@ -46,3 +46,26 @@ func ExampleOpen() {
 	fmt.Println(err)
 	// Output: invalid release "nightly"
 }
+
+func TestNearest(t *testing.T) {
+	root := t.TempDir()
+	inner := filepath.Join(root, "a b")
+	child := filepath.Join(inner, "src")
+	if err := os.MkdirAll(child, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, inner} {
+		if err := os.WriteFile(filepath.Join(dir, "lean-toolchain"), []byte("invalid"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Find(child); err != nil || got != dir {
+			t.Fatalf("Find = %q, %v", got, err)
+		}
+	}
+}
+
+func ExampleFind() {
+	dir, err := Find(".")
+	fmt.Println(filepath.IsAbs(dir), err)
+	// Output: true <nil>
+}

@@ -16,7 +16,8 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-const usage = `usage: golean check [v4.x.y]
+const usage = `usage: golean doctor [dir] [native]
+       golean check [v4.x.y]
        golean add v4.x.y
        golean diff old/surface.json new/surface.json
        golean exec v4.x.y command [args...]
@@ -30,6 +31,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "doctor" {
+		return doctor(ctx, args[1:])
+	}
 	if len(args) == 1 && args[0] == "check" {
 		t, err := toolchain.Project(ctx, ".")
 		if err != nil {

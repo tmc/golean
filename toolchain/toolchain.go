@@ -124,7 +124,7 @@ func Open(ctx context.Context, label string) (Toolchain, error) {
 	t.Profile.Retire = want.Retire
 	t.Profile.Unavailable = want.Unavailable
 	if !reflect.DeepEqual(t.Profile, want) {
-		return Toolchain{}, fmt.Errorf("%s installation differs from reviewed profile for %s", label, want.Platform)
+		return Toolchain{}, fmt.Errorf("%s: expected %+v, observed %+v", t.Root, want, t.Profile)
 	}
 	return t, nil
 }
@@ -141,4 +141,27 @@ func Project(ctx context.Context, dir string) (Toolchain, error) {
 		return Toolchain{}, fmt.Errorf("invalid lean-toolchain %q", pin)
 	}
 	return Open(ctx, label)
+}
+
+// Find returns the closest enclosing directory with a lean-toolchain file.
+// A malformed local pin never falls back to an enclosing project.
+func Find(dir string) (string, error) {
+	d, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	for {
+		_, err := os.Lstat(filepath.Join(d, "lean-toolchain"))
+		if err == nil {
+			return d, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(d)
+		if d == parent {
+			return "", fmt.Errorf("no lean-toolchain above %s", dir)
+		}
+		d = parent
+	}
 }
