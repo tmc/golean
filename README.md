@@ -102,7 +102,9 @@ Lean's bundled compiler off the front of PATH during that step.
 The [toolchain](toolchain) package checks exact revisions, Lake versions
 and header hashes. The [lake](lake) package constructs project commands.
 [compiler.Describe](compiler/describe.go) imports a built, trusted Lean
-module and returns its compiler metadata. Import runs initializers. Callers
+module and returns its compiler metadata. The driver imports without
+loading extensions or enabling initializers. It reports package `csimp`
+rewrites and rejects unavailable constructor layouts. Callers
 decide which declarations and axioms to accept. A successful import gives
 no assurance that generated code implements the theorem.
 
@@ -159,7 +161,7 @@ applies to the CLI probe. The low-level Load API still takes a trusted path.
 
 Inspect emits a schema 1 compiler record with the raw JSON and driver
 identity. Record.Decode checks the expected root, sections and supported
-IR tags. No proof is accepted by this operation. Import runs initializers.
+IR tags. No proof is accepted by this operation. Use trusted projects because Lake can run project code.
 
 Use editor.Open for repeated checks of an unsaved Lean buffer. Pass a
 deadline, increasing versions and an optional cursor in UTF-16 units.
