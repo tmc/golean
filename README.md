@@ -217,3 +217,21 @@ A process crash, deadline, oversized output or stderr rejects the batch.
 The caller checks the reply shape and modeled errors. A silent panic
 returning a default value remains indistinguishable from success. Only
 use qualified, trusted programs. A worker does not sandbox imports.
+
+## Linux checks
+
+Lean v4.36.0 has Linux arm64 and amd64 profiles. The arm64 example
+has run in a Linux VM. Treat amd64 as experimental pending an end-to-end
+run on amd64 hardware. The profile checks the main libleanshared file.
+It assumes a trusted toolchain installation and project.
+
+To check an installation on the target, put its bin directory on PATH
+and run these required checks from the repository root.
+
+```sh
+export CGO_ENABLED=0
+go run ./cmd/golean doctor . native
+go run ./examples/hello
+(cd examples/hello && lake build Hello)
+GOLEAN_TEST_HELLO=1 go test -count=1 -timeout=15m ./...
+```

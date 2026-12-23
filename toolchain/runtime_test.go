@@ -17,7 +17,7 @@ func TestIncompatibleRuntime(t *testing.T) {
 }
 
 func TestRuntimeProfiles(t *testing.T) {
-	for _, platform := range []string{"darwin-arm64", "linux-arm64"} {
+	for _, platform := range []string{"darwin-arm64", "linux-arm64", "linux-amd64"} {
 		goos, arch, _ := strings.Cut(platform, "-")
 		path := profilePath("v4.36.0", goos, arch)
 		b, err := profiles.ReadFile(path)
