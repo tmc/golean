@@ -1,16 +1,16 @@
-! exec golean check v4.99.0
+! golean check v4.99.0
 stderr 'unsupported Lean release'
-! exec golean add nightly
+! golean add nightly
 stderr 'expected an exact Lean 4 release'
-! exec golean check
+! golean check
 stderr 'invalid release'
-exec golean diff old.json new.json
+golean diff old.json new.json
 stdout '^- gone'
 stdout '[+] added'
 stdout '~ shifted.* -> inline'
-exec golean diff old.json old.json
+golean diff old.json old.json
 ! stdout .
-! exec golean diff old.json malformed
+! golean diff old.json malformed
 stderr 'no declarations'
 
 -- lean-toolchain --
