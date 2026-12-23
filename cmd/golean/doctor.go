@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,9 @@ import (
 	"github.com/tmc/golean/liblean"
 	"github.com/tmc/golean/toolchain"
 )
+
+//go:embed runtime-*.sha256
+var runtimes embed.FS
 
 func doctor(ctx context.Context, args []string) error {
 	if len(args) > 2 || len(args) == 2 && args[1] != "native" {
@@ -63,7 +67,11 @@ func doctor(ctx context.Context, args []string) error {
 		err = fmt.Errorf("project uses %s, bindings require %s; rebuild bindings or use a subprocess", p.Release, liblean.HeaderRelease)
 	}
 	if err == nil && len(args) == 2 {
-		err = liblean.Load(path)
+		if failed != nil {
+			err = fmt.Errorf("project checks failed: %w", failed)
+		} else if err = checkRuntime(p, sum); err == nil {
+			err = liblean.Load(path)
+		}
 		if err == nil {
 			report["native"] = "loaded, no project code called"
 		}
@@ -91,4 +99,16 @@ func runtimeDigest(path string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func checkRuntime(p toolchain.Profile, sum string) error {
+	name := "runtime-" + p.Release + "-" + p.Platform + ".sha256"
+	b, err := runtimes.ReadFile(name)
+	if err != nil {
+		return fmt.Errorf("unqualified runtime: %w", err)
+	}
+	if strings.TrimSpace(string(b)) != sum {
+		return fmt.Errorf("runtime differs from %s: observed %s", name, sum)
+	}
+	return nil
 }
