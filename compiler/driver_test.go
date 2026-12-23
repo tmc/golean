@@ -1,0 +1,77 @@
+package compiler
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/golean/lake"
+	"github.com/tmc/golean/toolchain"
+)
+
+// Run under each supported toolchain with GOLEAN_TEST_RELEASE=v4.x.y.
+func TestDriverPolicy(t *testing.T) {
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE to a reviewed release")
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"lean-toolchain": "leanprover/lean4:" + pin + "\n",
+		"lakefile.toml":  "name = \"probe\"\n[[lean_lib]]\nname = \"Probe\"\n",
+		"Probe.lean": `initialize IO.FS.writeFile "initializer-ran" "yes"
+
+inductive Choice where
+  | left | right
+
+structure Pair where
+  x : UInt32
+  y : UInt32
+
+@[export Sum] def sumPair (p : Pair) : UInt32 := p.x + p.y
+def fastPair (p : Pair) : UInt32 := p.x + p.y
+@[csimp] theorem sum_eq_fast : @sumPair = @fastPair := rfl
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	tc, err := toolchain.Project(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lake.Command(ctx, tc, dir, "build", "Probe").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	marker := filepath.Join(dir, "initializer-ran")
+	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	r, err := Inspect(ctx, tc, dir, "Probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("initializer marker after inspection: %v", err)
+	}
+	d, err := r.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Exports) != 1 || d.Exports[0].Export != "Sum" || len(d.Types) != 1 || len(d.Types[0].Ctors) != 1 || len(d.Types[0].Ctors[0].Fields) != 2 {
+		t.Fatalf("missing export or layout: %+v %+v", d.Exports, d.Types)
+	}
+	if pin == "v4.37.1" && (len(d.ConstructorIndices) != 1 || d.ConstructorIndices[0] != "Choice.ctorIdx") {
+		t.Fatalf("constructor indices = %v", d.ConstructorIndices)
+	}
+	for _, e := range d.Policy {
+		if e.Decl == "sum_eq_fast" && strings.Contains(e.Reason, "has csimp (sumPair -> fastPair)") {
+			return
+		}
+	}
+	t.Fatalf("missing csimp rule: %+v", d.Policy)
+}

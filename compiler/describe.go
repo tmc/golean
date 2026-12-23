@@ -1,5 +1,5 @@
 // Package compiler describes Lean exports and their compiler IR.
-// Importing modules runs initializers. Use only trusted projects.
+// The driver imports without loading extensions. Lake still requires a trusted project.
 package compiler
 
 import (

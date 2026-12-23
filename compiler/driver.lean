@@ -24,7 +24,8 @@ prints one line, `lean2go NONCE JSON`, describing:
 - policy: the declarations of those modules whose compiled code is
   not the definition the kernel checked, or that the kernel cannot
   see into: opaque and partial definitions, unsafe ones, and ones with
-  implemented_by or extern;
+  implemented_by, extern or csimp;
+- constructorIndices: verified compiler-generated constructor index helpers;
 - axioms: for each export, the axioms its definition depends on.
 
 The IR is the form Lean's C emitter consumes in this release, after
@@ -248,13 +249,27 @@ def layoutJson (info : Compiler.LCNF.CtorFieldInfo) : MetaM Json := do
 /-- An inductive type: its constructors and where each field is stored. -/
 def typeDefJson (n : Name) : MetaM Json := do
   let .inductInfo iv ← getConstInfo n | throwError "not an inductive type: {n}"
-  let ir := IR.toIRType (← Compiler.LCNF.nameToImpureType n)
-  let trivial ← Compiler.LCNF.hasTrivialImpureStructure? n
+  let ir ←
+    try
+      pure <| IR.toIRType (← Compiler.LCNF.nameToImpureType n)
+    catch _ =>
+      throwError "type {n} has no compiled representation"
+  let trivial ←
+    try
+      Compiler.LCNF.hasTrivialImpureStructure? n
+    catch _ =>
+      throwError "cannot determine trivial structure layout for {n}"
   let ctors ← iv.ctors.toArray.mapM fun c => do
-    let layout ← Compiler.LCNF.getCtorLayout c
+    let layout ←
+      try
+        Compiler.LCNF.getCtorLayout c
+      catch _ =>
+        throwError "type {n} constructor {c} has no compiled layout (uncompiled or Prop inductive)"
     let ci ← getConstInfo c
     forallTelescope ci.type fun all _ => do
       let xs := all.extract iv.numParams all.size
+      unless xs.size == layout.fieldInfo.size do
+        throwError "type {n} constructor {c} has inconsistent field layout"
       let fields ← (xs.zip layout.fieldInfo).mapM fun (x, info) => do
         let ld ← x.fvarId!.getDecl
         return Json.mkObj [
@@ -316,6 +331,23 @@ def policyReason (env : Environment) (n : Name) (ci : ConstantInfo) : Option Str
     | .axiomInfo _ => some "is an axiom"
     | _ => if ci.isUnsafe then some "is unsafe" else none
 
+-- Lean 4.37 implements the constructor index of a multi-constructor
+-- inductive with an unsafe call to getObjTagNat. Check the registered
+-- pair and the implementation body before treating it as compiler output.
+def ctorIndexAux (env : Environment) (n : Name) : Bool := Id.run do
+  let idx := match n with | .str p "_impl" => p | _ => n
+  let some ind := isCtorIdxCore? env idx | return false
+  if ind.numCtors < 2 then return false
+  let impl := idx.str "_impl"
+  if isExtern env idx || isExtern env impl then return false
+  unless env.getModuleIdxFor? idx == env.getModuleIdxFor? ind.name &&
+      env.getModuleIdxFor? impl == env.getModuleIdxFor? ind.name do return false
+  unless Compiler.getImplementedBy? env idx == some impl do return false
+  let some (.defnInfo v) := env.find? impl | return false
+  let mut body := v.value
+  while body.isLambda do body := body.bindingBody!
+  return body.isAppOfArity `getObjTagNat 2 && body.appArg! == .bvar 0
+
 def describe (env : Environment) (root : Name) : MetaM Json := do
   let modules := env.header.moduleNames.filter (!coreModule ·)
   -- Every constant of the package, sorted by name, so that the
@@ -351,14 +383,31 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
       ("name", Json.str n.toString), ("module", Json.str module),
       ("about", toJson about)]
   let mut policy := #[]
+  let mut constructorIndices := #[]
   for (n, ci) in consts do
     -- Lean compiles every recursive definition from an auxiliary
     -- `_unsafe_rec` copy of its equations. That copy is compiler
     -- output, trusted as the rest is; a partial or unsafe source
     -- definition is reported under its own name.
     if n.components.getLast? == some `_unsafe_rec then continue
+    if ctorIndexAux env n then
+      if (isCtorIdxCore? env n).isSome then
+        constructorIndices := constructorIndices.push n.toString
+      continue
     if let some why := policyReason env n ci then
       policy := policy.push <| Json.mkObj [("decl", Json.str n.toString), ("reason", Json.str why)]
+  -- Also detect any local `@[csimp]` compiler rewrite rules declared in
+  -- package modules (they alter compiled code without showing up as
+  -- `implemented_by` or `extern`).
+  for idx in [:env.header.moduleNames.size] do
+    let m := env.header.moduleNames[idx]!
+    if coreModule m then continue
+    let entries := Compiler.CSimp.ext.ext.getModuleEntries env idx
+    for entry in entries do
+      let e := match entry with | .global e | .scoped _ e => e
+      policy := policy.push <| Json.mkObj [
+        ("decl", Json.str e.thmName.toString),
+        ("reason", Json.str s!"has csimp ({e.fromDeclName} -> {e.toDeclName})")]
   let mut axioms := #[]
   for (d, _) in exports do
     let as ← collectAxioms d.name
@@ -374,6 +423,7 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
     ("missing", toJson ((noCode ++ missing).map toString)),
     ("theorems", Json.arr theorems),
     ("policy", Json.arr policy),
+    ("constructorIndices", toJson constructorIndices),
     ("axioms", Json.arr axioms)]
 
 def parseName (s : String) : IO Name := do
@@ -383,15 +433,14 @@ def parseName (s : String) : IO Name := do
 end Lean2Go
 
 open Lean2Go in
-unsafe def main (args : List String) : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
   let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
   if nonce.isEmpty then
     throw <| .userError "lean2go driver: no nonce on standard input"
   let [root] := args | throw <| .userError "usage: driver ROOT"
   let root ← parseName root
   initSearchPath (← findSysroot)
-  enableInitializersExecution
-  let env ← importModules #[{ module := root }] {} (loadExts := true)
+  let env ← importModules #[{ module := root }] {} (loadExts := false)
   let ctx : Core.Context := {
     fileName := "<lean2go>"
     fileMap := default
