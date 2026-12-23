@@ -23,6 +23,9 @@ func TestDriverPolicy(t *testing.T) {
 		"lakefile.toml":  "name = \"probe\"\n[[lean_lib]]\nname = \"Probe\"\n",
 		"Probe.lean": `initialize IO.FS.writeFile "initializer-ran" "yes"
 
+inductive Choice where
+  | left | right
+
 structure Pair where
   x : UInt32
   y : UInt32
@@ -61,6 +64,9 @@ def fastPair (p : Pair) : UInt32 := p.x + p.y
 	}
 	if len(d.Exports) != 1 || d.Exports[0].Export != "Sum" || len(d.Types) != 1 || len(d.Types[0].Ctors) != 1 || len(d.Types[0].Ctors[0].Fields) != 2 {
 		t.Fatalf("missing export or layout: %+v %+v", d.Exports, d.Types)
+	}
+	if pin == "v4.37.1" && (len(d.ConstructorIndices) != 1 || d.ConstructorIndices[0] != "Choice.ctorIdx") {
+		t.Fatalf("constructor indices = %v", d.ConstructorIndices)
 	}
 	for _, e := range d.Policy {
 		if e.Decl == "sum_eq_fast" && strings.Contains(e.Reason, "has csimp (sumPair -> fastPair)") {

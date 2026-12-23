@@ -25,6 +25,7 @@ prints one line, `lean2go NONCE JSON`, describing:
   not the definition the kernel checked, or that the kernel cannot
   see into: opaque and partial definitions, unsafe ones, and ones with
   implemented_by, extern or csimp;
+- constructorIndices: verified compiler-generated constructor index helpers;
 - axioms: for each export, the axioms its definition depends on.
 
 The IR is the form Lean's C emitter consumes in this release, after
@@ -338,6 +339,9 @@ def ctorIndexAux (env : Environment) (n : Name) : Bool := Id.run do
   let some ind := isCtorIdxCore? env idx | return false
   if ind.numCtors < 2 then return false
   let impl := idx.str "_impl"
+  if isExtern env idx || isExtern env impl then return false
+  unless env.getModuleIdxFor? idx == env.getModuleIdxFor? ind.name &&
+      env.getModuleIdxFor? impl == env.getModuleIdxFor? ind.name do return false
   unless Compiler.getImplementedBy? env idx == some impl do return false
   let some (.defnInfo v) := env.find? impl | return false
   let mut body := v.value
@@ -379,12 +383,17 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
       ("name", Json.str n.toString), ("module", Json.str module),
       ("about", toJson about)]
   let mut policy := #[]
+  let mut constructorIndices := #[]
   for (n, ci) in consts do
     -- Lean compiles every recursive definition from an auxiliary
     -- `_unsafe_rec` copy of its equations. That copy is compiler
     -- output, trusted as the rest is; a partial or unsafe source
     -- definition is reported under its own name.
-    if n.components.getLast? == some `_unsafe_rec || ctorIndexAux env n then continue
+    if n.components.getLast? == some `_unsafe_rec then continue
+    if ctorIndexAux env n then
+      if (isCtorIdxCore? env n).isSome then
+        constructorIndices := constructorIndices.push n.toString
+      continue
     if let some why := policyReason env n ci then
       policy := policy.push <| Json.mkObj [("decl", Json.str n.toString), ("reason", Json.str why)]
   -- Also detect any local `@[csimp]` compiler rewrite rules declared in
@@ -414,6 +423,7 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
     ("missing", toJson ((noCode ++ missing).map toString)),
     ("theorems", Json.arr theorems),
     ("policy", Json.arr policy),
+    ("constructorIndices", toJson constructorIndices),
     ("axioms", Json.arr axioms)]
 
 def parseName (s : String) : IO Name := do

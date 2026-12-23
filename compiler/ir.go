@@ -9,15 +9,16 @@ import (
 // A Description is what the Lean driver (driver.lean) prints about a
 // Lake package.
 type Description struct {
-	Root     string        `json:"root"`
-	Modules  []string      `json:"modules"`
-	Exports  []Export      `json:"exports"`
-	Types    []TypeDef     `json:"types"`
-	Decls    []Decl        `json:"decls"`
-	Missing  []string      `json:"missing"`
-	Theorems []TheoremRef  `json:"theorems"`
-	Policy   []PolicyEntry `json:"policy"`
-	Axioms   []DeclAxioms  `json:"axioms"`
+	ConstructorIndices []string      `json:"constructorIndices"`
+	Root               string        `json:"root"`
+	Modules            []string      `json:"modules"`
+	Exports            []Export      `json:"exports"`
+	Types              []TypeDef     `json:"types"`
+	Decls              []Decl        `json:"decls"`
+	Missing            []string      `json:"missing"`
+	Theorems           []TheoremRef  `json:"theorems"`
+	Policy             []PolicyEntry `json:"policy"`
+	Axioms             []DeclAxioms  `json:"axioms"`
 }
 
 // A LeanType is a Lean type as the driver describes it.
