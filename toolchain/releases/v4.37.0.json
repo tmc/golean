@@ -1,0 +1,15 @@
+{
+  "release": "v4.37.0",
+  "revision": "8ace68f13a4e75a6379035dc8cb6366221ca8c1d",
+  "platform": "darwin-arm64",
+  "lake": "Lake version 5.0.0-src+8ace68f (Lean version 4.37.0)",
+  "headers": {
+    "lean/config.h": "e1abf0687bccdf7496ec031aa6a958aff29c8e7141ff32b62e90934fbe929873",
+    "lean/lean.h": "f996ee1ef856c03e969ecf9563c4012c565e322df61f3636d3e58bdb1ae18cd5",
+    "lean/mimalloc.h": "ad053de727da9c2e33937f6793305e4027b1a414c9a5ada75c609ccfbd28f3e1",
+    "lean/version.h": "c31cd0bf060fda8a5a85fe10cfb2ffff2fe44e7e2a8a212330241ea3e83e3e9d"
+  },
+  "retire": [
+    "lean_string_data"
+  ]
+}

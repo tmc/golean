@@ -204,7 +204,7 @@ func TestCheckVersion(t *testing.T) {
 	if err := lean.CheckVersion(want); err != nil {
 		t.Errorf("CheckVersion(%q) = %v", want, err)
 	}
-	for _, v := range []string{"", "4.35.0", "4.36.1", "4.36.0-rc1", "v4.36.0", "4.36"} {
+	for _, v := range []string{"", "0.0.0", want + ".1", want + "-rc1", "v" + want, strings.TrimSuffix(want, filepath.Ext(want))} {
 		if err := lean.CheckVersion(v); err == nil {
 			t.Errorf("CheckVersion(%q) accepted a different release", v)
 		}

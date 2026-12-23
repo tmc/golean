@@ -94,7 +94,9 @@ Lean's bundled compiler off the front of PATH during that step.
 | Tested on darwin/arm64 | Bound symbols | Reference counting |
 |---|---:|---|
 | v4.29.1 | 195 | Older shared-count rule |
+| v4.35.0 | 205 | Sticky counts |
 | v4.36.0 | 207 | Sticky counts |
+| v4.37.0 | 213 | Sticky counts |
 | v4.37.1 | 213 | Sticky counts |
 
 The [toolchain](toolchain) package checks exact revisions, Lake versions
