@@ -42,3 +42,11 @@ func ExampleRun() {
 	fmt.Println(string(b), err)
 	// Output: 0 <nil>
 }
+
+func ExampleRunQuiet() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := RunQuiet(ctx, exec.Command("sh", "-c", "echo panic >&2; echo 0"), nil, 64)
+	fmt.Println(out == nil, err != nil)
+	// Output: true true
+}

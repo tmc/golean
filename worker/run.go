@@ -33,6 +33,17 @@ func (w *output) Write(p []byte) (int, error) {
 // set a deadline. Limit bounds stdout in bytes. Stderr is limited to 64 KiB.
 // The command cannot be reused, including after cancellation.
 func Run(ctx context.Context, cmd *exec.Cmd, input []byte, limit int) ([]byte, error) {
+	return run(ctx, cmd, input, limit, false)
+}
+
+// RunQuiet is like Run but rejects all output on stderr, even on success.
+// Use it for workers whose panic path writes a diagnostic and returns a
+// default value. Do not rely on it if diagnostics can be disabled.
+func RunQuiet(ctx context.Context, cmd *exec.Cmd, input []byte, limit int) ([]byte, error) {
+	return run(ctx, cmd, input, limit, true)
+}
+
+func run(ctx context.Context, cmd *exec.Cmd, input []byte, limit int, quiet bool) ([]byte, error) {
 	if _, ok := ctx.Deadline(); !ok || limit <= 0 {
 		return nil, errors.New("worker needs a deadline and positive output limit")
 	}
@@ -66,6 +77,9 @@ func Run(ctx context.Context, cmd *exec.Cmd, input []byte, limit int) ([]byte, e
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w: %s", cmd.Path, err, diag.buf.String())
+	}
+	if quiet && diag.buf.Len() > 0 {
+		return nil, fmt.Errorf("%s: unexpected stderr: %s", cmd.Path, diag.buf.String())
 	}
 	return out.buf.Bytes(), nil
 }
