@@ -139,3 +139,36 @@ target-specific testing and review of the generated exclusions.
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean
 driver came from `tmc/provably-correct-go` at `910d59c4`.
+
+## Inspect a trusted project
+
+From this module, point the CLI at a Lake project. Build the requested
+module with the project's pinned toolchain first.
+
+```sh
+go run ./cmd/golean doctor "$project"
+go run ./cmd/golean doctor "$project" native
+go run ./cmd/golean inspect "$module" "$project"
+```
+
+Doctor resolves the nearest pin and checks the Lake revision and a core
+elaboration. It records the library digest. Requesting native loading also
+requires a matching binding release, header and reviewed library digest
+in cmd/golean. A successful load does not certify an export. This guard
+applies to the CLI probe. The low-level Load API still takes a trusted path.
+
+Inspect emits a schema 1 compiler record with the raw JSON and driver
+identity. Record.Decode checks the expected root, sections and supported
+IR tags. No proof is accepted by this operation. Import runs initializers.
+
+Use editor.Open for repeated checks of an unsaved Lean buffer. Pass a
+deadline, increasing versions and an optional cursor in UTF-16 units.
+Close the session when finished. A local Lean or project file change
+invalidates the session. Rebuild and reopen on external dependency or
+plugin changes. These diagnostics have no receipt or release authority.
+
+Use worker.RunQuiet for finite batches that require silent stderr.
+A process crash, deadline, oversized output or stderr rejects the batch.
+The caller checks the reply shape and modeled errors. A silent panic
+returning a default value remains indistinguishable from success. Only
+use qualified, trusted programs. A worker does not sandbox imports.
