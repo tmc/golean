@@ -1,0 +1,229 @@
+// Command golean checks, compares and tests local Lean releases.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/tmc/golean/toolchain"
+)
+
+const usage = `usage: golean check [v4.x.y]
+       golean add v4.x.y
+       golean diff old/surface.json new/surface.json
+       golean exec v4.x.y command [args...]
+       golean test v4.x.y /path/to/libgen`
+
+func main() {
+	if err := run(context.Background(), os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "golean:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "check" {
+		t, err := toolchain.Project(ctx, ".")
+		if err != nil {
+			return err
+		}
+		fmt.Println(t.Profile.Release, t.Profile.Revision)
+		return nil
+	}
+	if len(args) < 2 {
+		return errors.New(usage)
+	}
+	name, label := args[0], args[1]
+	switch name {
+	case "add":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		t, err := toolchain.Inspect(ctx, label)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(t.Profile)
+	case "diff":
+		if len(args) != 3 {
+			return errors.New(usage)
+		}
+		return diff(args[1], args[2])
+	}
+	t, err := toolchain.Open(ctx, label)
+	if err != nil {
+		return err
+	}
+	switch {
+	case name == "check" && len(args) == 2:
+		fmt.Println(label, t.Profile.Revision)
+		return nil
+	case name == "exec" && len(args) >= 3:
+		cmd := exec.CommandContext(ctx, args[2], args[3:]...)
+		cmd.Env = t.Command(ctx, "lean").Env
+		if slices.Contains([]string{"lean", "lake", "leanc"}, args[2]) {
+			cmd = t.Command(ctx, args[2], args[3:]...)
+		}
+		cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+		return cmd.Run()
+	case name == "test" && len(args) == 3:
+		return test(ctx, t, args[2])
+	}
+	return errors.New(usage)
+}
+
+func test(ctx context.Context, t toolchain.Toolchain, libgen string) error {
+	tmp, err := os.MkdirTemp("", "golean-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	src := os.DirFS(".")
+	for _, entry := range []string{"go.mod", "go.sum", "testdata", "liblean"} {
+		if _, err := fs.Stat(src, entry); err != nil {
+			return fmt.Errorf("run test from the golean root: %w", err)
+		}
+	}
+	err = fs.WalkDir(src, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == "." {
+				return nil
+			}
+			if path != "testdata" && path != "liblean" {
+				return fs.SkipDir
+			}
+			return os.Mkdir(filepath.Join(tmp, path), 0700)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if strings.HasPrefix(path, "liblean/") && path != "liblean/inline_test.go" && path != "liblean/symbols_test.go" {
+			return nil
+		}
+		if !strings.Contains(path, "/") && !strings.HasSuffix(path, ".go") && path != "go.mod" && path != "go.sum" {
+			return nil
+		}
+		b, err := fs.ReadFile(src, path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(tmp, path), b, 0600)
+	})
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(t.Profile)
+	if err != nil {
+		return err
+	}
+	profile := filepath.Join(tmp, "profile.json")
+	if err := os.WriteFile(profile, b, 0600); err != nil {
+		return err
+	}
+	gen := []string{"run", "-mod=readonly", "./cmd/gen-lean", "-include", filepath.Join(t.Root, "include"), "-profile", profile, "-output", filepath.Join(tmp, "liblean")}
+	for _, args := range [][]string{gen, append(gen, "-check")} {
+		cmd := exec.CommandContext(ctx, "go", args...)
+		cmd.Dir = libgen
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+	}
+	tests := "TestSymbols|TestIncHeader|TestVersion|TestCheckVersion|TestScalars|TestString|TestOwnedArgument|TestConstructor|TestIOResult|TestLayout"
+	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^("+tests+")$", ".", "./liblean")
+	cmd.Dir = tmp
+	cmd.Env = append(t.Command(ctx, "lean").Env, "GOWORK=off", "CGO_ENABLED=0", "GOLEAN_UNAVAILABLE="+strings.Join(t.Profile.Unavailable, ","))
+	out, err := cmd.CombinedOutput()
+	os.Stdout.Write(out)
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(tests, "|") {
+		if !strings.Contains(string(out), "--- PASS: "+name+" (") {
+			return fmt.Errorf("%s did not pass", name)
+		}
+	}
+	return nil
+}
+
+func diff(a, b string) error {
+	read := func(file string) (map[string]string, error) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		var s struct {
+			Declarations []struct {
+				Name, ReturnType string
+				Params           []struct{ Type string }
+			} `json:"c_declarations"`
+			Bound  []string
+			Inline struct {
+				Translated []string
+				Skipped    map[string]string
+			}
+		}
+		if err := json.Unmarshal(data, &s); err != nil {
+			return nil, err
+		}
+		if len(s.Declarations) == 0 {
+			return nil, fmt.Errorf("no declarations in %s", file)
+		}
+		m := make(map[string]string)
+		for _, d := range s.Declarations {
+			var types []string
+			for _, p := range d.Params {
+				types = append(types, p.Type)
+			}
+			m[d.Name] = fmt.Sprintf("%s(%s) bound=%t", d.ReturnType, strings.Join(types, ", "), slices.Contains(s.Bound, d.Name))
+		}
+		for _, name := range s.Inline.Translated {
+			m[name] = "inline"
+		}
+		for name, why := range s.Inline.Skipped {
+			m[name] = "inline skipped: " + why
+		}
+		return m, nil
+	}
+	old, err := read(a)
+	if err != nil {
+		return err
+	}
+	next, err := read(b)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for n, x := range old {
+		if y, ok := next[n]; !ok {
+			lines = append(lines, "- "+n+" "+x)
+		} else if x != y {
+			lines = append(lines, "~ "+n+" "+x+" -> "+y)
+		}
+	}
+	for n, y := range next {
+		if _, ok := old[n]; !ok {
+			lines = append(lines, "+ "+n+" "+y)
+		}
+	}
+	slices.Sort(lines)
+	for _, line := range lines {
+		fmt.Println(line)
+	}
+	return nil
+}

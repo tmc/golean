@@ -1,0 +1,23 @@
+! exec golean check v4.99.0
+stderr 'unsupported Lean release'
+! exec golean add nightly
+stderr 'expected an exact Lean 4 release'
+! exec golean check
+stderr 'invalid release'
+exec golean diff old.json new.json
+stdout '^- gone'
+stdout '[+] added'
+stdout '~ shifted.* -> inline'
+exec golean diff old.json old.json
+! stdout .
+! exec golean diff old.json malformed
+stderr 'no declarations'
+
+-- lean-toolchain --
+leanprover/lean4:nightly
+-- old.json --
+{"c_declarations":[{"Name":"gone"},{"Name":"shifted"}],"bound":["shifted"]}
+-- new.json --
+{"c_declarations":[{"Name":"added"}],"inline":{"translated":["shifted"]}}
+-- malformed --
+{}
