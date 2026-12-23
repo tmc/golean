@@ -14,6 +14,51 @@ through the Lean runtime in `libleanshared`, via
 **Experimental.** The API may change, and the bindings match one Lean
 release: `Initialize` refuses any other runtime.
 
+## Quick start
+
+Install Lean with elan, then run from this checkout with Go 1.26 or later.
+
+```sh
+elan toolchain install leanprover/lean4:v4.36.0
+CGO_ENABLED=0 go run ./examples/hello
+# Hello, Go! Lean computed 19 + 23 = 42.
+```
+
+The example compiles the embedded Lean source into a temporary shared
+library with Lean's C compiler. The Go program uses generated functions
+such as `b.Add(19, 23)` and `b.Greet("Go")`. See [the example](examples/hello).
+Native profiles for this release are selected by OS and architecture.
+
+To try this unpublished checkout from another module, point Go at it.
+
+```sh
+go mod edit -replace=github.com/tmc/golean=/absolute/path/to/golean
+go get github.com/tmc/golean@v0.0.0
+```
+
+### Inspect and regenerate
+
+```sh
+(cd examples/hello && lake build Hello)
+go run ./cmd/golean query examples/hello Hello
+go run ./cmd/golean query examples/hello Hello Hello.add_zero
+go run ./cmd/golean bind examples/hello Hello main >hello.tmp && mv hello.tmp examples/hello/hello_gen.go
+GOLEAN_TEST_HELLO=1 go test ./examples/hello ./environment
+```
+
+Query lists definitions in the module or describes one visible declaration.
+The JSON includes expression nodes, direct dependencies, direct users in
+the imported environment and transitive axioms. Each invocation starts a
+Lean process. Only inspect trusted projects. Import runs initializers.
+
+Bind reads direct exports from the built module. It checks Lean types and
+compiler IR for UInt8, UInt16, UInt32, UInt64, Bool and String. Use simple
+module names with ASCII letters and digits. Build the shared library and
+regenerate the Go file from the same source. Open checks the runtime, but
+cannot detect a stale export signature in your library. Initialize only
+one module per process. Pass valid UTF-8 strings.
+
+
 ## Use
 
 Export the Lean functions to call:
@@ -27,7 +72,7 @@ exported functions visible; leanc hides them otherwise.
 
 ```sh
 lean -c Foo.c Foo.lean
-leanc -DLEAN_EXPORTING -shared -o libfoo.dylib Foo.c \
+leanc -DLEAN_EXPORTING -fPIC -shared -o libfoo.dylib Foo.c \
 	-L"$(lean --print-libdir)" -lleanshared -Wl,-rpath,"$(lean --print-libdir)"
 ```
 
@@ -154,8 +199,8 @@ go run ./cmd/golean inspect "$module" "$project"
 Doctor resolves the nearest pin and checks the Lake revision and a core
 elaboration. It records the library digest. Requesting native loading also
 requires a matching binding release, header and reviewed library digest
-in cmd/golean. A successful load does not certify an export. This guard
-applies to the CLI probe. The low-level Load API still takes a trusted path.
+in toolchain. A successful load does not certify an export. This guard
+applies to the CLI probe and generated Open. The low-level Load API still takes a trusted path.
 
 Inspect emits a schema 1 compiler record with the raw JSON and driver
 identity. Record.Decode checks the expected root, sections and supported
