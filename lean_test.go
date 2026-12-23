@@ -72,7 +72,7 @@ var setup = sync.OnceValue(func() error {
 	// leanc builds with hidden visibility; LEAN_EXPORTING makes @[export]
 	// functions visible in the shared library. The rpath lets the dynamic
 	// loader find the toolchain libraries leanc links against.
-	cmd := exec.Command("leanc", "-DLEAN_EXPORTING", "-shared", "-o", lib, c,
+	cmd := exec.Command("leanc", "-DLEAN_EXPORTING", "-fPIC", "-shared", "-o", lib, c,
 		"-L"+libdir, "-lleanshared", "-Wl,-rpath,"+libdir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return errors.New("leanc: " + err.Error() + "\n" + string(out))

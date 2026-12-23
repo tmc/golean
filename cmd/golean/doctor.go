@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,9 +13,6 @@ import (
 	"github.com/tmc/golean/liblean"
 	"github.com/tmc/golean/toolchain"
 )
-
-//go:embed runtime-*.sha256
-var runtimes embed.FS
 
 func doctor(ctx context.Context, args []string) error {
 	if len(args) > 2 || len(args) == 2 && args[1] != "native" {
@@ -57,19 +50,19 @@ func doctor(ctx context.Context, args []string) error {
 	} else {
 		report["elaboration"] = "core example checked"
 	}
-	path := filepath.Join(tc.Root, "lib", "lean", "libleanshared.dylib")
+	path := tc.RuntimePath()
 	report["runtime"] = path
-	sum, err := runtimeDigest(path)
-	if err == nil {
+	sum, err := tc.CheckRuntime()
+	if sum != "" {
 		report["runtime_sha256"] = sum
 	}
-	if err == nil && (p.Release != liblean.HeaderRelease || p.Revision != liblean.HeaderCommit || p.Headers["lean/lean.h"] != liblean.HeaderSHA256) {
+	if p.Release != liblean.HeaderRelease || p.Revision != liblean.HeaderCommit || p.Headers["lean/lean.h"] != liblean.HeaderSHA256 {
 		err = fmt.Errorf("project uses %s, bindings require %s; rebuild bindings or use a subprocess", p.Release, liblean.HeaderRelease)
 	}
 	if err == nil && len(args) == 2 {
 		if failed != nil {
 			err = fmt.Errorf("project checks failed: %w", failed)
-		} else if err = checkRuntime(p, sum); err == nil {
+		} else {
 			err = liblean.Load(path)
 		}
 		if err == nil {
@@ -86,29 +79,4 @@ func doctor(ctx context.Context, args []string) error {
 		return err
 	}
 	return failed
-}
-
-func runtimeDigest(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-func checkRuntime(p toolchain.Profile, sum string) error {
-	name := "runtime-" + p.Release + "-" + p.Platform + ".sha256"
-	b, err := runtimes.ReadFile(name)
-	if err != nil {
-		return fmt.Errorf("unqualified runtime: %w", err)
-	}
-	if strings.TrimSpace(string(b)) != sum {
-		return fmt.Errorf("runtime differs from %s: observed %s", name, sum)
-	}
-	return nil
 }

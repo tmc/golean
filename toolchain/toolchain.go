@@ -109,7 +109,7 @@ func Open(ctx context.Context, label string) (Toolchain, error) {
 	if !exact.MatchString(label) {
 		return Toolchain{}, fmt.Errorf("invalid release %q", label)
 	}
-	b, err := profiles.ReadFile("releases/" + label + ".json")
+	b, err := profiles.ReadFile(profilePath(label, runtime.GOOS, runtime.GOARCH))
 	if err != nil {
 		return Toolchain{}, fmt.Errorf("unsupported Lean release %s", label)
 	}
@@ -164,4 +164,11 @@ func Find(dir string) (string, error) {
 		}
 		d = parent
 	}
+}
+
+func profilePath(label, goos, arch string) string {
+	if goos == "darwin" && arch == "arm64" {
+		return "releases/" + label + ".json"
+	}
+	return "releases/" + label + "-" + goos + "-" + arch + ".json"
 }

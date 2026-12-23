@@ -37,6 +37,9 @@ func Load(path string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if shared != 0 {
+		if path != "" {
+			return liblean.Load(path)
+		}
 		return nil
 	}
 	if path == "" {
