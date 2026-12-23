@@ -14,10 +14,14 @@ import (
 	"strings"
 
 	"github.com/tmc/golean/compiler"
+	"github.com/tmc/golean/environment"
+	"github.com/tmc/golean/internal/bind"
 	"github.com/tmc/golean/toolchain"
 )
 
 const usage = `usage: golean doctor [dir] [native]
+       golean bind dir module package
+       golean query dir module [declaration]
        golean inspect module [dir]
        golean check [v4.x.y]
        golean add v4.x.y
@@ -33,6 +37,35 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 4 && args[0] == "bind" {
+		tc, err := toolchain.Project(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		record, err := compiler.Inspect(ctx, tc, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		source, err := bind.Generate(args[3], record)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(source)
+		return err
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "query" {
+		var result any
+		var err error
+		if len(args) == 3 {
+			result, err = environment.List(ctx, args[1], args[2])
+		} else {
+			result, err = environment.Lookup(ctx, args[1], args[2], args[3])
+		}
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	if len(args) >= 2 && len(args) <= 3 && args[0] == "inspect" {
 		dir := "."
 		if len(args) == 3 {
