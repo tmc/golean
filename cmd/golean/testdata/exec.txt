@@ -1,0 +1,5 @@
+[!lean:v4.36.0] skip 'Lean v4.36.0 is not installed'
+golean exec v4.36.0 leanexport --help
+stdout '"name":"lean4export"'
+golean exec v4.36.0 sh -c 'echo external'
+stdout '^external$'

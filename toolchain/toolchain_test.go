@@ -101,3 +101,30 @@ func TestSubprocess(t *testing.T) {
 		t.Fatalf("Project accepted subprocess profile or failed for another reason: %v", err)
 	}
 }
+
+func TestToolPath(t *testing.T) {
+	tc := Toolchain{Root: t.TempDir()}
+	bin := filepath.Join(tc.Root, "bin")
+	if err := os.Mkdir(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(bin, "leanexport")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := tc.ToolPath("leanexport"); err != nil || path != tool {
+		t.Fatalf("ToolPath = %q, %v, want %q", path, err, tool)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "data"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, name := range []string{"", ".", "..", "data", "missing", "./leanexport", "../bin/leanexport", tool} {
+		if path, err := tc.ToolPath(name); err == nil {
+			t.Errorf("accepted %q as %q", name, path)
+		}
+	}
+	if _, err := (Toolchain{Root: t.TempDir()}).ToolPath("leanexport"); err == nil {
+		t.Error("found leanexport outside the selected installation")
+	}
+}

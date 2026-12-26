@@ -138,10 +138,14 @@ func run(ctx context.Context, args []string) error {
 		fmt.Println(label, t.Profile.Revision)
 		return nil
 	case name == "exec" && len(args) >= 3:
-		cmd := exec.CommandContext(ctx, args[2], args[3:]...)
-		cmd.Env = t.Command(ctx, "lean").Env
-		if slices.Contains([]string{"lean", "lake", "leanc"}, args[2]) {
-			cmd = t.Command(ctx, args[2], args[3:]...)
+		// exec.Command resolves names before cmd.Env takes effect.
+		// Prefer bundled tools, and always use the selected Lean.
+		tool := args[2]
+		cmd := t.Command(ctx, tool, args[3:]...)
+		if _, err := t.ToolPath(tool); err != nil && !slices.Contains([]string{"lean", "lake", "leanc"}, tool) {
+			env := cmd.Env
+			cmd = exec.CommandContext(ctx, tool, args[3:]...)
+			cmd.Env = env
 		}
 		cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 		return cmd.Run()

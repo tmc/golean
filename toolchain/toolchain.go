@@ -38,11 +38,35 @@ type Toolchain struct {
 	Profile Profile
 }
 
+func (t Toolchain) validTool(name string) bool {
+	return filepath.IsAbs(t.Root) && filepath.IsLocal(name) && filepath.Base(name) == name && name != "."
+}
+
+// ToolPath returns the absolute path to a bundled executable.
+// It never searches PATH. Use Command to run it with the toolchain environment.
+func (t Toolchain) ToolPath(name string) (string, error) {
+	if !t.validTool(name) {
+		return "", fmt.Errorf("invalid toolchain command %q", name)
+	}
+	path, err := exec.LookPath(filepath.Join(t.Root, "bin", name))
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	return path, nil
+}
+
 // Command constructs a command using this installation. Set Dir before
 // running it. Only tools from the selected bin directory are accepted.
 func (t Toolchain) Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, filepath.Join(t.Root, "bin", name), args...)
-	if !filepath.IsAbs(t.Root) || filepath.Base(name) != name || name == ".." || name == "." || name == "" {
+	if !t.validTool(name) {
 		cmd.Err = fmt.Errorf("invalid toolchain command %q", name)
 	}
 	for _, s := range os.Environ() {

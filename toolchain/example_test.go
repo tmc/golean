@@ -35,3 +35,10 @@ func ExampleSubprocess() {
 	fmt.Println(err)
 	// Output: invalid release "nightly"
 }
+
+func ExampleToolchain_ToolPath() {
+	t := toolchain.Toolchain{Root: "/opt/lean"}
+	_, err := t.ToolPath("../lean")
+	fmt.Println(err)
+	// Output: invalid toolchain command "../lean"
+}

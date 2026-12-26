@@ -102,6 +102,9 @@ Choose the check that matches the task.
   revision and Lake's Lean version without reading C headers. Queries,
   editor sessions and ordinary `doctor` use this path. Lean 4.34.0 has
   subprocess support only. See [downstream tests](docs/projects.md).
+- `Toolchain.ToolPath` looks up a bundled executable without searching
+  the caller's PATH. `golean exec` prefers bundled tools, then searches PATH
+  for commands other than `lean`, `lake` and `leanc`.
 - `toolchain.Project` and `Open` also check the platform profile, exact
   Lake version and header hashes. The CLI uses these for `check`,
   `inspect`, `bind` and `doctor dir native`.
