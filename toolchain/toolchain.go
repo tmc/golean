@@ -32,7 +32,7 @@ type Profile struct {
 	Unavailable []string          `json:"unavailable,omitempty"`
 }
 
-// Toolchain is a checked installation. Obtain one with Open or Project.
+// Toolchain is a checked installation. Use Subprocess for commands and Project for native checks.
 type Toolchain struct {
 	Root    string
 	Profile Profile
@@ -59,6 +59,26 @@ func (t Toolchain) Command(ctx context.Context, name string, args ...string) *ex
 // Inspect reads metadata for a candidate from the local elan installation.
 // It does not approve that candidate for use.
 func Inspect(ctx context.Context, label string) (Toolchain, error) {
+	t, err := installation(ctx, label)
+	if err != nil {
+		return Toolchain{}, err
+	}
+	p := &t.Profile
+	p.Headers = make(map[string]string)
+	for _, h := range []string{"lean/config.h", "lean/lean.h", "lean/mimalloc.h", "lean/version.h"} {
+		data, err := os.ReadFile(filepath.Join(t.Root, "include", h))
+		if err != nil {
+			return Toolchain{}, err
+		}
+		p.Headers[h] = fmt.Sprintf("%x", sha256.Sum256(data))
+		if h == "lean/lean.h" && !strings.Contains(string(data), "#define LEAN_RC_STICKY ") {
+			p.Counter = "legacy"
+		}
+	}
+	return t, nil
+}
+
+func installation(ctx context.Context, label string) (Toolchain, error) {
 	if !exact.MatchString(label) {
 		return Toolchain{}, fmt.Errorf("expected an exact Lean 4 release, got %q", label)
 	}
@@ -75,7 +95,7 @@ func Inspect(ctx context.Context, label string) (Toolchain, error) {
 		return Toolchain{}, err
 	}
 	t := Toolchain{Root: root}
-	p := Profile{Release: label, Platform: runtime.GOOS + "-" + runtime.GOARCH, Headers: make(map[string]string)}
+	p := Profile{Release: label, Platform: runtime.GOOS + "-" + runtime.GOARCH}
 	for _, q := range []struct {
 		tool, flag string
 		dest       *string
@@ -90,16 +110,6 @@ func Inspect(ctx context.Context, label string) (Toolchain, error) {
 		return Toolchain{}, fmt.Errorf("inconsistent Lean installation %s", root)
 	}
 	p.Release = label
-	for _, h := range []string{"lean/config.h", "lean/lean.h", "lean/mimalloc.h", "lean/version.h"} {
-		data, err := os.ReadFile(filepath.Join(root, "include", h))
-		if err != nil {
-			return Toolchain{}, err
-		}
-		p.Headers[h] = fmt.Sprintf("%x", sha256.Sum256(data))
-		if h == "lean/lean.h" && !strings.Contains(string(data), "#define LEAN_RC_STICKY ") {
-			p.Counter = "legacy"
-		}
-	}
 	t.Profile = p
 	return t, nil
 }
@@ -131,16 +141,58 @@ func Open(ctx context.Context, label string) (Toolchain, error) {
 
 // Project opens the exact release named by dir/lean-toolchain.
 func Project(ctx context.Context, dir string) (Toolchain, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "lean-toolchain"))
+	label, err := projectRelease(dir)
 	if err != nil {
 		return Toolchain{}, err
+	}
+	return Open(ctx, label)
+}
+
+// Subprocess selects the project's pinned Lean and Lake for running commands.
+// It checks the release and revision without requiring native headers.
+// Use Project for compiler inspection and native bindings.
+func Subprocess(ctx context.Context, dir string) (Toolchain, error) {
+	label, err := projectRelease(dir)
+	if err != nil {
+		return Toolchain{}, err
+	}
+	// The revision is common to all platforms. A subprocess-only release
+	// has no native profile on any platform.
+	b, err := profiles.ReadFile("releases/" + label + ".json")
+	if os.IsNotExist(err) {
+		b, err = profiles.ReadFile("releases/" + label + "-subprocess.json")
+	}
+	if err != nil {
+		return Toolchain{}, fmt.Errorf("unsupported Lean release %s", label)
+	}
+	var want Profile
+	if err := json.Unmarshal(b, &want); err != nil {
+		return Toolchain{}, err
+	}
+	t, err := installation(ctx, label)
+	if err != nil {
+		return Toolchain{}, err
+	}
+	if want.Release != label || t.Profile.Revision != want.Revision {
+		return Toolchain{}, fmt.Errorf("%s: expected revision %s, observed %s", label, want.Revision, t.Profile.Revision)
+	}
+	return t, nil
+}
+
+func projectRelease(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "lean-toolchain"))
+	if err != nil {
+		return "", err
 	}
 	pin := strings.TrimSpace(string(b))
 	label, ok := strings.CutPrefix(pin, "leanprover/lean4:")
 	if !ok {
-		return Toolchain{}, fmt.Errorf("invalid lean-toolchain %q", pin)
+		return "", fmt.Errorf("invalid lean-toolchain %q", pin)
 	}
-	return Open(ctx, label)
+	if !exact.MatchString(label) {
+		return "", fmt.Errorf("invalid release %q", label)
+	}
+	return label, nil
 }
 
 // Find returns the closest enclosing directory with a lean-toolchain file.

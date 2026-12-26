@@ -29,3 +29,9 @@ func ExampleInspect() {
 	fmt.Println(err)
 	// Output: expected an exact Lean 4 release, got "nightly"
 }
+
+func ExampleSubprocess() {
+	_, err := toolchain.Subprocess(context.Background(), "testdata/nightly")
+	fmt.Println(err)
+	// Output: invalid release "nightly"
+}

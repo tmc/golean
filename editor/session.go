@@ -74,7 +74,7 @@ func Open(ctx context.Context, file string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	tc, err := toolchain.Project(ctx, dir)
+	tc, err := toolchain.Subprocess(ctx, dir)
 	if err != nil {
 		return nil, err
 	}

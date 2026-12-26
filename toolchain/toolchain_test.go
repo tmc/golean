@@ -69,3 +69,35 @@ func ExampleFind() {
 	fmt.Println(filepath.IsAbs(dir), err)
 	// Output: true <nil>
 }
+
+func TestSubprocess(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ELAN_HOME", dir)
+	bin := filepath.Join(dir, "toolchains", "leanprover--lean4---v4.34.0", "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "lean-toolchain"), "leanprover/lean4:v4.34.0\n")
+	write(filepath.Join(bin, "lake"), "#!/bin/sh\necho 'Lake (Lean version 4.34.0)'\n")
+	const revision = "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b"
+	for _, rev := range []string{revision, strings.Repeat("0", 40)} {
+		write(filepath.Join(bin, "lean"), "#!/bin/sh\ncase $1 in\n--short-version) echo 4.34.0;;\n--githash) echo "+rev+";;\nesac\n")
+		tc, err := Subprocess(t.Context(), dir)
+		if rev == revision {
+			if err != nil || tc.Profile.Revision != rev || tc.Profile.Headers != nil {
+				t.Fatalf("Subprocess = %+v, %v", tc, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "expected revision") {
+			t.Fatalf("wrong revision: %v", err)
+		}
+	}
+	if _, err := Project(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "unsupported Lean release") {
+		t.Fatalf("Project accepted subprocess profile or failed for another reason: %v", err)
+	}
+}

@@ -28,7 +28,11 @@ func doctor(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	tc, err := toolchain.Project(ctx, root)
+	selectToolchain := toolchain.Subprocess
+	if len(args) == 2 {
+		selectToolchain = toolchain.Project
+	}
+	tc, err := selectToolchain(ctx, root)
 	if err != nil {
 		return fmt.Errorf("%s: %w", root, err)
 	}
@@ -56,7 +60,7 @@ func doctor(ctx context.Context, args []string) error {
 	if sum != "" {
 		report["runtime_sha256"] = sum
 	}
-	if p.Release != liblean.HeaderRelease || p.Revision != liblean.HeaderCommit || p.Headers["lean/lean.h"] != liblean.HeaderSHA256 {
+	if p.Release != liblean.HeaderRelease || p.Revision != liblean.HeaderCommit || (len(args) == 2 && p.Headers["lean/lean.h"] != liblean.HeaderSHA256) {
 		err = fmt.Errorf("project uses %s, bindings require %s; rebuild bindings or use a subprocess", p.Release, liblean.HeaderRelease)
 	}
 	if err == nil && len(args) == 2 {
