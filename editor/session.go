@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tmc/golean/toolchain"
@@ -42,6 +44,9 @@ type Report struct {
 // changing imports on disk or canceling an edit. Obtain one with Open.
 type Session struct {
 	mu          sync.Mutex
+	writeMu     sync.Mutex
+	active      atomic.Int64
+	stderr      stderrBuffer
 	cmd         *exec.Cmd
 	in          io.WriteCloser
 	out         *bufio.Reader
@@ -60,7 +65,6 @@ func uri(path string) string {
 
 // Open starts the project's pinned Lean language server. The context
 // controls the lifetime of the session. Only open trusted projects.
-
 func Open(ctx context.Context, file string) (*Session, error) {
 	path, err := filepath.Abs(file)
 	if err != nil {
@@ -70,17 +74,41 @@ func Open(ctx context.Context, file string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := inputs(dir)
-	if err != nil {
-		return nil, err
-	}
 	tc, err := toolchain.Subprocess(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	cmd := tc.Command(ctx, "lean", "--server")
 	cmd.Dir = dir
+	return OpenCommand(path, cmd)
+}
+
+// OpenCommand starts a trusted Lean language server for file. Set cmd.Dir
+// to the project root. Use exec.CommandContext to bound the session lifetime.
+// OpenCommand owns the command, its standard streams and its process group.
+func OpenCommand(file string, cmd *exec.Cmd) (*Session, error) {
+	if cmd == nil || cmd.Dir == "" {
+		return nil, errors.New("missing server command or project directory")
+	}
+	path, err := filepath.Abs(file)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := filepath.Abs(cmd.Dir)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Dir = dir
+	isolateProcessGroup(cmd)
+	if cmd.Cancel != nil {
+		cmd.Cancel = func() error {
+			killProcessGroup(cmd)
+			return nil
+		}
+	}
 	cmd.WaitDelay = time.Second
+	s := &Session{cmd: cmd, uri: uri(path)}
+	cmd.Stderr = &s.stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -93,36 +121,62 @@ func Open(ctx context.Context, file string) (*Session, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	s := &Session{snapshot: snapshot, cmd: cmd, in: in, out: bufio.NewReader(out), uri: uri(path)}
+	s.in, s.out = in, bufio.NewReader(out)
 	if _, err := s.request("initialize", object{"processId": nil, "rootUri": uri(dir), "capabilities": object{}}); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("initialize Lean server: %w: %s", err, s.Stderr())
+	}
+	if err := s.notify("initialized", object{}); err != nil {
 		s.Close()
 		return nil, err
 	}
-	if err := s.notify("initialized", object{}); err != nil {
+	// Lake can bootstrap the manifest during initialization.
+	s.snapshot, err = inputs(dir)
+	if err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-// Close stops the server. It is safe to call twice.
+type stderrBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
 
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Write(p[:min(len(p), (64<<10)-b.buf.Len())])
+	return len(p), nil
+}
+
+// Stderr returns up to the first 64 KiB of server warnings and errors.
+func (s *Session) Stderr() string {
+	s.stderr.mu.Lock()
+	defer s.stderr.mu.Unlock()
+	return s.stderr.buf.String()
+}
+
+// Close stops the server. It is safe to call twice.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	s.in.Close()
-	_ = s.cmd.Process.Kill()
-	_ = s.cmd.Wait()
+	s.close()
 	return nil
+}
+
+func (s *Session) close() {
+	if !s.closed {
+		s.closed = true
+		killProcessGroup(s.cmd)
+		s.in.Close()
+		_ = s.cmd.Wait()
+	}
 }
 
 // Check replaces the entire buffer. Versions must increase. A non-nil
 // cursor also requests the current goals at that position.
-
 func (s *Session) Check(ctx context.Context, version int, text string, cursor *Position) (Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -135,19 +189,30 @@ func (s *Session) Check(ctx context.Context, version int, text string, cursor *P
 	if err := s.fresh(); err != nil {
 		return Report{}, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = s.cmd.Process.Kill() })
+	done, canceled := make(chan struct{}), make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(canceled)
+		// Bound both the cancellation write and the server's reply.
+		if id := s.active.Load(); id != 0 {
+			go s.notify("$/cancelRequest", object{"id": id})
+			select {
+			case <-done:
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+		killProcessGroup(s.cmd)
+	})
 	r, err := s.check(version, text, cursor)
 	if err == nil {
 		err = s.fresh()
 	}
-	if !stop() || err != nil {
-		s.closed = true
-		s.in.Close()
-		_ = s.cmd.Process.Kill()
-		_ = s.cmd.Wait()
-		if ctx.Err() != nil {
-			return Report{}, ctx.Err()
-		}
+	close(done)
+	if !stop() {
+		<-canceled
+		err = ctx.Err()
+	}
+	if err != nil {
+		s.close()
 		return Report{}, err
 	}
 	return r, nil
@@ -184,6 +249,8 @@ func (s *Session) send(m object) error {
 	if err != nil {
 		return err
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err = fmt.Fprintf(s.in, "Content-Length: %d\r\n\r\n%s", len(b), b)
 	return err
 }
@@ -225,6 +292,8 @@ func readFrame(r *bufio.Reader) ([]byte, error) {
 
 func (s *Session) request(method string, params object) (json.RawMessage, error) {
 	s.id++
+	s.active.Store(int64(s.id))
+	defer s.active.Store(0)
 	if err := s.send(object{"id": s.id, "method": method, "params": params}); err != nil {
 		return nil, err
 	}

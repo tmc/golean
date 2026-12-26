@@ -170,9 +170,14 @@ IR tags. No proof is accepted by this operation. Use trusted projects because La
 
 Use editor.Open for repeated checks of an unsaved Lean buffer. Pass a
 deadline, increasing versions and an optional cursor in UTF-16 units.
-Close the session when finished. A local Lean or project file change
-invalidates the session. Rebuild and reopen on external dependency or
-plugin changes. These diagnostics have no receipt or release authority.
+Close the session when finished. For small projects, the editor hashes
+sources, Lake configuration, module files and traces under the project
+root before and after each check. Rebuild and reopen after changes to
+external dependencies, symlinked directories or plugins.
+
+The experimental [exp/editor](exp/editor) runs `lake serve` with a
+restricted environment on macOS and Linux. Linux requires bubblewrap.
+Use trusted projects only. Both editors provide advisory diagnostics.
 
 Use worker.RunQuiet for finite batches that require silent stderr.
 A process crash, deadline, oversized output or stderr rejects the batch.
