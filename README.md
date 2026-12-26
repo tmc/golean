@@ -134,6 +134,17 @@ rewrites and rejects unavailable constructor layouts. Callers
 decide which declarations and axioms to accept. A successful import gives
 no assurance that generated code implements the theorem.
 
+### Sharing compiler IR with lean2go
+
+`compiler.TranslationDriver()` returns the Lean 4.29.1 source for the
+lean2go translator. It uses the same IR encoder as `compiler.Inspect`
+with a separate import path. Run it under the pinned Lean installation
+with Lake's search path passed as an argument. It accounts for possible
+local compiler rewrites and stops before inspecting types that could run
+native reductions. The translator owns preflight, axiom policy, source
+checks and receipt validation. Include both the translation source and
+`compiler.InspectorHash()` in receipts.
+
 ## Inspect a trusted project
 
 From this module, point the CLI at a Lake project. Use the Hello module

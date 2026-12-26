@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,4 +75,58 @@ def fastPair (p : Pair) : UInt32 := p.x + p.y
 		}
 	}
 	t.Fatalf("missing csimp rule: %+v", d.Policy)
+}
+
+// A local csimp rule disappears from the imported extension. Its proof
+// dependencies must still be visible to the translator.
+func TestTranslationDriver(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.29.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.29.1")
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"lean-toolchain": "leanprover/lean4:v4.29.1\n",
+		"lakefile.toml":  "name = \"probe\"\n[[lean_lib]]\nname = \"Probe\"\n",
+		"Probe.lean": `def slow (x : UInt32) := x + 1
+@[noinline] def fast (x : UInt32) := 1 + x
+axiom replacement : @slow = @fast
+@[local csimp] theorem swap : @slow = @fast := replacement
+@[export Apply] def applyRule (x : UInt32) := slow x
+`,
+		"driver.lean": TranslationDriver(),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	tc, err := toolchain.Subprocess(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lake.Command(ctx, tc, dir, "build", "Probe").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	path, err := lake.Command(ctx, tc, dir, "env", "printenv", "LEAN_PATH").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := tc.Command(ctx, "lean", "--run", "driver.lean", strings.TrimSpace(string(path)), "Probe")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader("probe\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("driver: %v\n%s", err, out)
+	}
+	raw, err := description(string(out), "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := (Record{Schema: 1, Root: "Probe", Raw: raw}).Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Axioms) != 1 || d.Axioms[0].Decl != "applyRule" || !slices.Contains(d.Axioms[0].Axioms, "replacement") {
+		t.Fatalf("missing replacement axiom: %+v", d.Axioms)
+	}
 }

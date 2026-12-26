@@ -21,7 +21,22 @@ import (
 )
 
 //go:embed driver.lean
-var driver []byte
+var common string
+
+//go:embed inspect.lean
+var inspection string
+
+//go:embed translate.lean
+var translation string
+
+var driver = []byte(common + inspection)
+
+// TranslationDriver returns the Lean 4.29.1 driver for lean2go.
+// Run lean --run DRIVER PATH ROOT with the toolchain alone on the
+// search path and Lake's LEAN_PATH in the first argument.
+// Supply a fresh nonce on stdin. The driver includes possible csimp
+// dependencies in export axioms and declines native reductions.
+func TranslationDriver() string { return common + translation }
 
 // DriverHash identifies the Lean source used to describe a module.
 func DriverHash() [32]byte { return sha256.Sum256(driver) }

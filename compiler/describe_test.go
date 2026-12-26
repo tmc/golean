@@ -34,3 +34,8 @@ func ExampleInspectorHash() {
 	fmt.Println(len(InspectorHash()))
 	// Output: 32
 }
+
+func ExampleTranslationDriver() {
+	fmt.Println(len(TranslationDriver()) > 0)
+	// Output: true
+}

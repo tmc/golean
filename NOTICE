@@ -1,5 +1,5 @@
 The following notice applies to code derived from tmc/provably-correct-go
-(lean2go/driver.lean at 910d59c4), now in compiler/driver.lean.
+(lean2go/driver.lean at 910d59c4 and e5ae349), now in compiler/*.lean.
 
 BSD 3-Clause License
 

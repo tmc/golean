@@ -1,5 +1,6 @@
 /-
-The Lean side of lean2go. lean2go runs it as
+Shared compiler queries. Append inspect.lean for ordinary inspection or
+translate.lean for lean2go's isolated Lean 4.29.1 import. Run inspection as
 
     lake env lean --run driver.lean ROOT
 
@@ -348,7 +349,24 @@ def ctorIndexAux (env : Environment) (n : Name) : Bool := Id.run do
   while body.isLambda do body := body.bindingBody!
   return body.isAppOfArity `getObjTagNat 2 && body.appArg! == .bvar 0
 
-def describe (env : Environment) (root : Name) : MetaM Json := do
+/-- The axioms of the constants among consts that csimp accepts: those
+that state `@f = @g` for constants f and g. The compiler replaces f by g
+in code compiled after such a theorem is tagged, but no definition that
+it does so for depends on the theorem, so nothing else would show an
+axiom the theorem rests on. This does not read the csimp extension,
+which has no entry for a theorem tagged `local csimp`. The compiled code
+does not say which theorems were applied, so every export is taken to
+depend on all of them. -/
+def replacementAxioms (consts : Array (Name × ConstantInfo)) : MetaM (Array Name) := do
+  let mut axioms := #[]
+  for (n, ci) in consts do
+    if let some (_, .const .., .const ..) := ci.type.eq? then
+      axioms := axioms ++ (← collectAxioms n)
+  return axioms
+
+def describe (env : Environment) (root : Name) (nativeCheck : Option (ConstantInfo → Bool)) : MetaM Json := do
+  let translation := nativeCheck.isSome
+  let reducesNative := nativeCheck.getD (fun _ => false)
   let modules := env.header.moduleNames.filter (!coreModule ·)
   -- Every constant of the package, sorted by name, so that the
   -- output does not depend on hash map order.
@@ -356,6 +374,25 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
   for (n, ci) in env.constants.map₁ do
     if localName env n then consts := consts.push (n, ci)
   consts := consts.qsort (fun a b => Name.lt a.1 b.1)
+  let mut policy := #[]
+  let mut constructorIndices := #[]
+  for (n, ci) in consts do
+    -- Lean compiles every recursive definition from an auxiliary
+    -- `_unsafe_rec` copy of its equations. That copy is compiler
+    -- output, trusted as the rest is; a partial or unsafe source
+    -- definition is reported under its own name.
+    if n.components.getLast? == some `_unsafe_rec then continue
+    if !translation && ctorIndexAux env n then
+      if (isCtorIdxCore? env n).isSome then
+        constructorIndices := constructorIndices.push n.toString
+      continue
+    let reason := if reducesNative ci then some "uses Lean.reduceBool or Lean.reduceNat"
+                  else policyReason env n ci
+    if let some why := reason then
+      policy := policy.push <| Json.mkObj [("decl", Json.str n.toString), ("reason", Json.str why)]
+  if translation && consts.any (reducesNative ·.2) then
+    return Json.mkObj <| [("root", Json.str root.toString), ("policy", Json.arr policy)] ++
+      ["modules", "exports", "types", "decls", "missing", "theorems", "axioms"].map (·, Json.arr #[])
   let mut exports : Array (IR.Decl × Name) := #[]
   let mut noCode : Array Name := #[]
   for (n, _) in consts do
@@ -382,39 +419,26 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
     theorems := theorems.push <| Json.mkObj [
       ("name", Json.str n.toString), ("module", Json.str module),
       ("about", toJson about)]
-  let mut policy := #[]
-  let mut constructorIndices := #[]
-  for (n, ci) in consts do
-    -- Lean compiles every recursive definition from an auxiliary
-    -- `_unsafe_rec` copy of its equations. That copy is compiler
-    -- output, trusted as the rest is; a partial or unsafe source
-    -- definition is reported under its own name.
-    if n.components.getLast? == some `_unsafe_rec then continue
-    if ctorIndexAux env n then
-      if (isCtorIdxCore? env n).isSome then
-        constructorIndices := constructorIndices.push n.toString
-      continue
-    if let some why := policyReason env n ci then
-      policy := policy.push <| Json.mkObj [("decl", Json.str n.toString), ("reason", Json.str why)]
-  -- Also detect any local `@[csimp]` compiler rewrite rules declared in
-  -- package modules (they alter compiled code without showing up as
-  -- `implemented_by` or `extern`).
-  for idx in [:env.header.moduleNames.size] do
-    let m := env.header.moduleNames[idx]!
-    if coreModule m then continue
-    let entries := Compiler.CSimp.ext.ext.getModuleEntries env idx
-    for entry in entries do
-      let e := match entry with | .global e | .scoped _ e => e
-      policy := policy.push <| Json.mkObj [
-        ("decl", Json.str e.thmName.toString),
-        ("reason", Json.str s!"has csimp ({e.fromDeclName} -> {e.toDeclName})")]
+  -- Translation accounts for all possible rewrites, including local
+  -- ones. Inspection reports the registered rules individually.
+  if !translation then
+    for idx in [:env.header.moduleNames.size] do
+      let m := env.header.moduleNames[idx]!
+      if coreModule m then continue
+      let entries := Compiler.CSimp.ext.ext.getModuleEntries env idx
+      for entry in entries do
+        let e := match entry with | .global e | .scoped _ e => e
+        policy := policy.push <| Json.mkObj [
+          ("decl", Json.str e.thmName.toString),
+          ("reason", Json.str s!"has csimp ({e.fromDeclName} -> {e.toDeclName})")]
+  let replacing ← if translation then replacementAxioms consts else pure #[]
   let mut axioms := #[]
   for (d, _) in exports do
-    let as ← collectAxioms d.name
+    let as := (NameSet.ofArray ((← collectAxioms d.name) ++ replacing)).toArray
     axioms := axioms.push <| Json.mkObj [
       ("decl", Json.str d.name.toString),
       ("axioms", toJson (as.map toString |>.qsort (· < ·)))]
-  return Json.mkObj [
+  let fields := [
     ("root", Json.str root.toString),
     ("modules", toJson (modules.map toString)),
     ("exports", Json.arr exportJsons),
@@ -423,29 +447,9 @@ def describe (env : Environment) (root : Name) : MetaM Json := do
     ("missing", toJson ((noCode ++ missing).map toString)),
     ("theorems", Json.arr theorems),
     ("policy", Json.arr policy),
-    ("constructorIndices", toJson constructorIndices),
     ("axioms", Json.arr axioms)]
+  return Json.mkObj (if translation then fields else ("constructorIndices", toJson constructorIndices) :: fields)
 
 def parseName (s : String) : IO Name := do
   let some n := Syntax.decodeNameLit ("`" ++ s) | throw <| .userError s!"invalid Lean name {s}"
   pure n
-
-end Lean2Go
-
-open Lean2Go in
-def main (args : List String) : IO UInt32 := do
-  let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
-  if nonce.isEmpty then
-    throw <| .userError "lean2go driver: no nonce on standard input"
-  let [root] := args | throw <| .userError "usage: driver ROOT"
-  let root ← parseName root
-  initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := root }] {} (loadExts := false)
-  let ctx : Core.Context := {
-    fileName := "<lean2go>"
-    fileMap := default
-    maxHeartbeats := 0
-  }
-  let (json, _) ← ((describe env root).run' {} {}).toIO ctx { env }
-  IO.println s!"lean2go {nonce} {json.compress}"
-  return 0
