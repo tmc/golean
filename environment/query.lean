@@ -55,6 +55,13 @@ where
     set (m.insert e rows.size, rows.push row)
     return rows.size
 
+def summary (env : Environment) (n : Name) : MetaM Json := do
+  let ci ← getConstInfo n
+  return Json.mkObj [
+    ("name", toJson n.toString), ("module", toJson (owner env n).toString),
+    ("kind", toJson (constantKind ci)), ("type", toJson (toString (← ppExpr ci.type))),
+    ("axioms", toJson (names (← collectAxioms n)))]
+
 def query (env : Environment) (root n : Name) : MetaM Json := do
   if n.isAnonymous then
     let mut decls := #[]
@@ -86,13 +93,18 @@ def parse (s : String) : IO Name := do
 end Inspect
 
 unsafe def main (args : List String) : IO Unit := do
-  let [root, name] := args | throw <| .userError "expected module and declaration"
+  let root :: mode :: args := args | throw <| .userError "expected module and query"
   let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
   let mod ← Inspect.parse root
-  let n ← if name == "" then pure Name.anonymous else Inspect.parse name
+  let ns ← args.mapM Inspect.parse
   initSearchPath (← findSysroot)
   enableInitializersExecution
   let env ← importModules #[{module := mod}] {} (loadExts := true)
   let ctx : Core.Context := { fileName := "<query>", fileMap := default, maxHeartbeats := 0 }
-  let (data, _) ← ((Inspect.query env mod n).run' {} {}).toIO ctx {env}
+  let action : MetaM Json := match mode, ns with
+    | "list", [] => Inspect.query env mod .anonymous
+    | "lookup", [n] => Inspect.query env mod n
+    | "summary", _ => do return toJson (← ns.mapM (Inspect.summary env))
+    | _, _ => throwError "invalid query"
+  let (data, _) ← (action.run' {} {}).toIO ctx {env}
   IO.println s!"query {nonce} {data.compress}"

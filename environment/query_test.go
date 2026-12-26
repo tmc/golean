@@ -45,3 +45,17 @@ func TestHello(t *testing.T) {
 		}
 	}
 }
+
+func ExampleSummarize() {
+	_, err := Summarize(context.Background(), ".", "Hello", "")
+	fmt.Println(err)
+	// Output: empty declaration name
+}
+
+func TestSummarize(t *testing.T) {
+	for _, names := range [][]string{nil, {"Hello.add", ""}} {
+		if _, err := Summarize(t.Context(), ".", "Hello", names...); err == nil {
+			t.Errorf("accepted %q", names)
+		}
+	}
+}

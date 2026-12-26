@@ -22,6 +22,7 @@ import (
 const usage = `usage: golean doctor [dir] [native]
        golean bind dir module package
        golean query dir module [declaration]
+       golean summary dir module declaration...
        golean inspect module [dir]
        golean check [v4.x.y]
        golean add v4.x.y
@@ -52,6 +53,13 @@ func run(ctx context.Context, args []string) error {
 		}
 		_, err = os.Stdout.Write(source)
 		return err
+	}
+	if len(args) >= 4 && args[0] == "summary" {
+		rows, err := environment.Summarize(ctx, args[1], args[2], args[3:]...)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(rows)
 	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "query" {
 		var result any

@@ -55,7 +55,7 @@ func Lookup(ctx context.Context, dir, module, name string) (*Declaration, error)
 		return nil, fmt.Errorf("empty declaration name")
 	}
 	var d Declaration
-	if err := query(ctx, dir, module, name, &d); err != nil {
+	if err := query(ctx, dir, module, &d, "lookup", name); err != nil {
 		return nil, err
 	}
 	if d.Name != name || d.Kind == "" || len(d.TypeExpr) == 0 || d.Axioms == nil {
@@ -67,7 +67,7 @@ func Lookup(ctx context.Context, dir, module, name string) (*Declaration, error)
 // List returns the sorted, non-internal declarations defined in module.
 func List(ctx context.Context, dir, module string) ([]string, error) {
 	var r struct{ Names []string }
-	if err := query(ctx, dir, module, "", &r); err != nil {
+	if err := query(ctx, dir, module, &r, "list"); err != nil {
 		return nil, err
 	}
 	if r.Names == nil {
@@ -76,15 +76,54 @@ func List(ctx context.Context, dir, module string) ([]string, error) {
 	return r.Names, nil
 }
 
-func query(ctx context.Context, dir, module, name string, v any) error {
+// Summary describes a declaration and its transitive axioms.
+type Summary struct {
+	Name   string   `json:"name"`
+	Module string   `json:"module"`
+	Kind   string   `json:"kind"`
+	Type   string   `json:"type"`
+	Axioms []string `json:"axioms"`
+}
+
+// Summarize reads declarations in request order with one module import.
+// It omits proof bodies and reverse dependencies. Any missing name fails
+// the whole request.
+func Summarize(ctx context.Context, dir, module string, names ...string) ([]Summary, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no declarations requested")
+	}
+	for _, name := range names {
+		if name == "" {
+			return nil, fmt.Errorf("empty declaration name")
+		}
+	}
+	var rows []Summary
+	if err := query(ctx, dir, module, &rows, "summary", names...); err != nil {
+		return nil, err
+	}
+	if len(rows) != len(names) {
+		return nil, fmt.Errorf("got %d summaries for %d declarations", len(rows), len(names))
+	}
+	for i, row := range rows {
+		if row.Name != names[i] || row.Module == "" || row.Kind == "" || row.Type == "" || row.Axioms == nil {
+			return nil, fmt.Errorf("incomplete summary for %q", names[i])
+		}
+	}
+	return rows, nil
+}
+
+func query(ctx context.Context, dir, module string, v any, mode string, names ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	root, err := toolchain.Find(dir)
 	if err != nil {
 		return err
 	}
-	tc, err := toolchain.Project(ctx, root)
+	tc, err := toolchain.Subprocess(ctx, root)
 	if err != nil {
+		return err
+	}
+	if err := lake.Check(ctx, tc, root); err != nil {
 		return err
 	}
 	tmp, err := os.MkdirTemp("", "golean-query-")
@@ -96,7 +135,8 @@ func query(ctx context.Context, dir, module, name string, v any) error {
 	if err := os.WriteFile(path, source, 0600); err != nil {
 		return err
 	}
-	cmd := lake.Command(ctx, tc, root, "env", "lean", "--run", path, module, name)
+	args := []string{"env", "lean", "--run", path, module, mode}
+	cmd := lake.Command(ctx, tc, root, append(args, names...)...)
 	nonce := rand.Text()
 	data, err := worker.Run(ctx, cmd, []byte(nonce+"\n"), 64<<20)
 	if err != nil {
