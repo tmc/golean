@@ -74,6 +74,10 @@ func Generate(pkg string, r *compiler.Record) ([]byte, error) {
 		if !ok || ir.Extern || len(ir.Params) != len(x.Params) {
 			return nil, fmt.Errorf("%s: missing code or incompatible arity", x.Decl)
 		}
+		// Lean emits a nullary definition as data, not a C function.
+		if len(ir.Params) == 0 {
+			return nil, fmt.Errorf("%s: cannot bind a nullary export as a function", x.Decl)
+		}
 		if err := emit(&fields, &body, name, x, ir); err != nil {
 			return nil, fmt.Errorf("%s: %w", x.Decl, err)
 		}

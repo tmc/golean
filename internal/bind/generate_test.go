@@ -22,6 +22,7 @@ func TestGenerate(t *testing.T) {
 		{"arity", `{"ty":"u8"}`, "", "arity"},
 		{"invalid", "m_f", "m-f", "invalid export"},
 		{"extern", `"type":"u16"`, `"type":"u16","extern":true`, "missing code"},
+		{"constant", "", "", "nullary export"},
 		{"revision", "", "", "bindings require"},
 		{"duplicate", "", "", "duplicate Go name"},
 	} {
@@ -30,12 +31,17 @@ func TestGenerate(t *testing.T) {
 			switch test.name {
 			case "revision":
 				r.Profile.Revision = "wrong"
-			case "duplicate":
+			case "duplicate", "constant":
 				d, err := r.Decode()
 				if err != nil {
 					t.Fatal(err)
 				}
-				d.Exports = append(d.Exports, d.Exports[0])
+				if test.name == "constant" {
+					d.Decls[0].Params = nil
+					d.Exports[0].Params = nil
+				} else {
+					d.Exports = append(d.Exports, d.Exports[0])
+				}
 				r.Raw, err = json.Marshal(d)
 				if err != nil {
 					t.Fatal(err)
