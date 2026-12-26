@@ -17,7 +17,7 @@ policy belong to the projects using these packages.
 
 ## Inspect a project
 
-Use Go 1.26 or later and elan. Install the release in the project's
+Use Go 1.25 or later and elan. Install the release in the project's
 `lean-toolchain` first. For the example below use Lean 4.36.0. From this
 module root, with GOBIN (by default GOPATH/bin) on PATH, run
 
