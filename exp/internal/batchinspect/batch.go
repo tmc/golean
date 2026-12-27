@@ -70,6 +70,10 @@ func (m Mode) String() string {
 
 // Options configures a [Session]. The zero value selects [ModeMutable].
 type Options struct {
+	// OmitUsers skips scanning every imported declaration on each immutable
+	// lookup. Index builders reconstruct reverse edges within their own scope.
+	OmitUsers bool
+
 	// Mode selects per-request mutable hashing (default) or explicit immutable
 	// batch hashing.
 	Mode Mode
@@ -205,6 +209,7 @@ type declEntry struct {
 // BatchResult holds the committed outputs of [Session.Do]. Results can only be
 // read through typed refs returned by [Tx] once post-batch validation succeeds.
 type BatchResult struct {
+	sources     *inputScan
 	batchID     uint64
 	committed   bool
 	lists       [][]string
@@ -976,7 +981,11 @@ func (s *Session) execImmutableRequestLocked(ctx context.Context, req Request) (
 		res.Names = r.Names
 	case KindLookup:
 		var d environment.Declaration
-		if err := s.exchangeLocked(ctx, serveRequest{Op: "lookup", Module: req.Module, Names: []string{req.Name}}, &d); err != nil {
+		op := "lookup"
+		if s.opts.OmitUsers {
+			op = "index"
+		}
+		if err := s.exchangeLocked(ctx, serveRequest{Op: op, Module: req.Module, Names: []string{req.Name}}, &d); err != nil {
 			return Result{}, err
 		}
 		if d.Name != req.Name || d.Kind == "" || len(d.TypeExpr) == 0 || d.Axioms == nil {
@@ -1208,6 +1217,9 @@ func (s *Session) Do(ctx context.Context, fn func(tx *Tx) error) (*BatchResult, 
 	queryHex := fmt.Sprintf("%x", environment.QueryHash())
 	tcID := s.tc.Identity()
 
+	if s.opts.CheckStaleSources {
+		res.sources = pre
+	}
 	for i := range res.decls {
 		res.decls[i].decl.Provenance = environment.Provenance{
 			Toolchain:   tcID,
@@ -1385,4 +1397,14 @@ func finalizeInspections(rows []environment.Inspection, requested []string) erro
 		}
 	}
 	return nil
+}
+
+// Source returns the local module file and digest of all tracked Lean sources.
+// Both are empty without checked source inputs.
+func (r *BatchResult) Source(module string) (file, digest string) {
+	if !r.Committed() || r.sources == nil {
+		return "", ""
+	}
+	file, _ = r.sources.findLeanSource("", strings.ReplaceAll(module, ".", "/"))
+	return file, fmt.Sprintf("%x", r.sources.srcDigest)
 }

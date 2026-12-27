@@ -131,16 +131,17 @@ def inspectOne (env : Environment) (n : Name) (includeTypeExpr : Bool) : MetaM J
     ("externDeps", toJson (names externDeps)),
     ("implementedByDeps", toJson (names implByDeps))]
 
-def query (env : Environment) (root n : Name) : MetaM Json := do
+def query (env : Environment) (root n : Name) (withUsers : Bool := true) : MetaM Json := do
   if n.isAnonymous then
     return Json.mkObj [("names", toJson (names (moduleDecls env root)))]
   let ci ← getConstInfo n
   let ax ← GoLean.axioms n
   let mut users := #[]
-  for (name, info) in env.constants.map₁ do
-    if info.type.getUsedConstants.contains n ||
-       ((info.value? true).map (·.getUsedConstants.contains n) |>.getD false) then
-      users := users.push name
+  if withUsers then
+    for (name, info) in env.constants.map₁ do
+      if info.type.getUsedConstants.contains n ||
+         ((info.value? true).map (·.getUsedConstants.contains n) |>.getD false) then
+        users := users.push name
   let body := ci.value? true
   return Json.mkObj [
     ("name", toJson n.toString), ("module", toJson (owner env n).toString),
@@ -202,6 +203,7 @@ def runAction (env : Environment) (mod : Name) (mode : String) (ns : List Name) 
   let action : MetaM Json := match mode, ns with
     | "list", [] => Inspect.query env mod .anonymous
     | "lookup", [n] => Inspect.query env mod n
+    | "index", [n] => Inspect.query env mod n false
     | "summary", _ => do return toJson (← ns.mapM (Inspect.summary env))
     | "inspect", [] => do
       let targets := (moduleDecls env mod).toList
