@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ const usage = `usage: golean doctor [dir] [native]
        golean add v4.x.y
        golean diff old/surface.json new/surface.json
        golean exec v4.x.y command [args...]
+       golean preview candidate.json /path/to/libgen
        golean test v4.x.y /path/to/libgen`
 
 func main() {
@@ -112,6 +114,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	name, label := args[0], args[1]
 	switch name {
+	case "preview":
+		if len(args) != 3 {
+			return errors.New(usage)
+		}
+		return preview(ctx, label, args[2])
 	case "add":
 		if len(args) != 2 {
 			return errors.New(usage)
@@ -217,21 +224,29 @@ func test(ctx context.Context, t toolchain.Toolchain, libgen string) error {
 			return err
 		}
 	}
-	tests := "TestSymbols|TestIncHeader|TestVersion|TestCheckVersion|TestScalars|TestString|TestOwnedArgument|TestConstructor|TestIOResult|TestLayout"
-	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^("+tests+")$", ".", "./liblean")
-	cmd.Dir = tmp
-	cmd.Env = append(t.Command(ctx, "lean").Env, "GOWORK=off", "CGO_ENABLED=0", "GOLEAN_UNAVAILABLE="+strings.Join(t.Profile.Unavailable, ","))
-	out, err := cmd.CombinedOutput()
-	os.Stdout.Write(out)
+	inline, err := checkCandidate(filepath.Join(tmp, "liblean"), t.Profile)
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Split(tests, "|") {
-		if !strings.Contains(string(out), "--- PASS: "+name+" (") {
-			return fmt.Errorf("%s did not pass", name)
-		}
+	rootTests := strings.Fields("TestIncHeader TestVersion TestCheckVersion TestScalars TestString TestOwnedArgument TestConstructor TestIOResult TestLayout")
+	libTests := strings.Fields("TestSymbols TestInline TestImportDoesNotLoad TestHasUnknownSymbol TestCheckLibSymUnknown TestLoadConflict TestSymbolErrorCause TestBindFailuresReportsUnbound TestLibraryConflictImplicit")
+	tests := strings.Join(slices.Concat(rootTests, libTests), "|")
+	for _, name := range inline {
+		libTests = append(libTests, "TestInline/"+name)
 	}
-	return nil
+	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "-json", "-run", "^("+tests+")$", ".", "./liblean")
+	cmd.Dir = tmp
+	cmd.Env = append(t.Command(ctx, "lean").Env, "GOWORK=off", "CGO_ENABLED=0", "GOLEAN_UNAVAILABLE="+strings.Join(t.Profile.Unavailable, ","))
+	cmd.Stderr = os.Stderr
+	out, runErr := cmd.Output()
+	err = checkNativeTests(bytes.NewReader(out), os.Stdout, map[string][]string{modulePath: rootTests, modulePath + "/liblean": libTests})
+	if runErr != nil {
+		return runErr
+	}
+	if err == nil {
+		fmt.Printf("%s: %d inline comparisons passed\n", t.Profile.Release, len(inline))
+	}
+	return err
 }
 
 func diff(a, b string) error {

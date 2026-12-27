@@ -1,0 +1,13 @@
+! golean preview candidate.json missing
+stderr 'unknown field'
+! golean preview malformed.json missing
+stderr 'trailing data'
+! golean preview invalid.json missing
+stderr 'expected an exact Lean 4 release'
+
+-- candidate.json --
+{"release": "v4.37.1", "header": "typo"}
+-- malformed.json --
+{} {}
+-- invalid.json --
+{"release": "latest"}
