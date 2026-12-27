@@ -89,6 +89,7 @@ func (s *Session) start(ctx context.Context) error {
 		return err
 	}
 	cmd := lake.Command(context.Background(), s.tc, s.root, append(args, "--serve")...)
+	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	isolateProcessGroup(cmd)
 	cmd.WaitDelay = time.Second
 

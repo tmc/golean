@@ -97,6 +97,7 @@ func cachedQuery(ctx context.Context, tc toolchain.Toolchain, tmp string) (strin
 		}
 		for _, args := range commands {
 			cmd := tc.Command(ctx, args[0], args[1:]...)
+			cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 			cmd.Dir = build
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("%s: %w: %s", args[0], err, out)

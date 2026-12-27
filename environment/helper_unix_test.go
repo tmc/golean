@@ -5,7 +5,9 @@ package environment
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -272,5 +274,60 @@ func TestFailedQueryIsFinal(t *testing.T) {
 	calls, err := os.ReadFile(filepath.Join(root, "calls"))
 	if err != nil || bytes.Count(calls, []byte("\n")) != 1 || !bytes.HasSuffix(calls, []byte("/query\n")) {
 		t.Fatalf("calls = %q: %v", calls, err)
+	}
+}
+
+func TestQueryPanic(t *testing.T) {
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE")
+	}
+	ctx := t.Context()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lean-toolchain"), []byte("leanprover/lean4:"+pin+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lakefile.toml"), []byte("name = \"panicprobe\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := toolchain.Subprocess(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := source
+	defer func() { source = old }()
+	source = []byte(`def main (args : List String) : IO Unit := do
+  let a : Array Nat := #[]
+  IO.FS.writeFile "continued" s!"{a[args.length]!}"
+`)
+	t.Setenv("LEAN_ABORT_ON_PANIC", "0")
+	cache := cacheTestDir(t)
+	for _, mode := range []string{"off", cache} {
+		t.Setenv("GOLEAN_QUERY_CACHE", mode)
+		if mode == cache {
+			if _, err := cachedQuery(ctx, tc, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var rows []Summary
+		err = queryWithToolchain(ctx, tc, dir, "Demo", &rows, "summary", "bad")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(err.Error(), "index out of bounds") || strings.Contains(err.Error(), "continued ") {
+			t.Errorf("one-shot %s: %v", mode, err)
+		}
+		marker := filepath.Join(dir, "continued")
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatal("one-shot continued after panic")
+		}
+		s, err := OpenSession(ctx, tc, dir)
+		if s != nil {
+			s.Close()
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatal("session continued after panic")
+		}
+		if err == nil || !strings.Contains(err.Error(), "index out of bounds") {
+			t.Errorf("session %s: %v", mode, err)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -193,5 +194,35 @@ theorem use5 (g : G5) : True := g.cap
 	}
 	for name := range want {
 		t.Errorf("missing export %s", name)
+	}
+}
+
+func TestInspectionPanic(t *testing.T) {
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lean-toolchain"), []byte("leanprover/lean4:"+pin+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lakefile.toml"), []byte("name = \"panicprobe\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := toolchain.Subprocess(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := driver
+	defer func() { driver = old }()
+	driver = []byte(`def main (args : List String) : IO Unit := do
+  let a : Array Nat := #[]
+  IO.println s!"continued {a[args.length]!}"
+`)
+	t.Setenv("LEAN_ABORT_ON_PANIC", "0")
+	_, err = Describe(t.Context(), tc, dir, "Demo")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(err.Error(), "index out of bounds") || strings.Contains(err.Error(), "continued ") {
+		t.Fatalf("inspection: %v", err)
 	}
 }

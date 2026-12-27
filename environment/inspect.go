@@ -109,6 +109,7 @@ func queryWithToolchain(ctx context.Context, tc toolchain.Toolchain, root, modul
 	}
 	args = append(args, module, mode)
 	cmd := lake.Command(ctx, tc, root, append(args, names...)...)
+	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	nonce := rand.Text()
 	res, err := worker.RunCaptured(ctx, cmd, []byte(nonce+"\n"), 64<<20, 64<<10, false)
 	if err != nil {

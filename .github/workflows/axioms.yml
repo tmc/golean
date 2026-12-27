@@ -35,7 +35,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/axioms.log"
           go test -count=1 -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... | tee "$log"
-          for test in TestProjectionAxioms TestCompiledQueries TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
+          for test in TestProjectionAxioms TestCompiledQueries TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
             if ! grep -q "^--- PASS: $test " "$log"; then
               echo "$test did not run to completion" >&2
               exit 1

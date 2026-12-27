@@ -59,6 +59,7 @@ func Describe(ctx context.Context, t toolchain.Toolchain, dir, root string) (jso
 	}
 	nonce := rand.Text()
 	cmd := lake.Command(ctx, t, dir, "env", "lean", "--run", path, root)
+	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	out, err := worker.Run(ctx, cmd, []byte(nonce+"\n"), 64<<20)
