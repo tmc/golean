@@ -38,7 +38,6 @@ compiler revisions and reports layouts it cannot describe.
 
 The nonce is read before ROOT is imported.
 -/
-import Lean
 
 open Lean Meta
 
@@ -361,7 +360,7 @@ def replacementAxioms (consts : Array (Name × ConstantInfo)) : MetaM (Array Nam
   let mut axioms := #[]
   for (n, ci) in consts do
     if let some (_, .const .., .const ..) := ci.type.eq? then
-      axioms := axioms ++ (← collectAxioms n)
+      axioms := axioms ++ (← GoLean.axioms n)
   return axioms
 
 def describe (env : Environment) (root : Name) (nativeCheck : Option (ConstantInfo → Bool)) : MetaM Json := do
@@ -434,7 +433,7 @@ def describe (env : Environment) (root : Name) (nativeCheck : Option (ConstantIn
   let replacing ← if translation then replacementAxioms consts else pure #[]
   let mut axioms := #[]
   for (d, _) in exports do
-    let as := (NameSet.ofArray ((← collectAxioms d.name) ++ replacing)).toArray
+    let as := (NameSet.ofArray ((← GoLean.axioms d.name) ++ replacing)).toArray
     axioms := axioms.push <| Json.mkObj [
       ("decl", Json.str d.name.toString),
       ("axioms", toJson (as.map toString |>.qsort (· < ·)))]

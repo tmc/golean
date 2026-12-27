@@ -15,13 +15,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 	"github.com/tmc/golean/worker"
 )
 
 //go:embed driver.lean
-var common string
+var compilerSource string
+
+var common = leanquery.Prelude + compilerSource
 
 //go:embed inspect.lean
 var inspection string

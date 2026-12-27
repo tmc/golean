@@ -41,7 +41,13 @@ def fastPair (p : Pair) : UInt32 := p.x + p.y
 		}
 	}
 	ctx := t.Context()
-	tc, err := toolchain.Project(ctx, dir)
+	// The driver runs in a subprocess. Exercise it on 4.34.0, which
+	// has a reviewed subprocess revision but no native binding profile.
+	check := toolchain.Project
+	if pin == "v4.34.0" {
+		check = toolchain.Subprocess
+	}
+	tc, err := check(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
