@@ -10,6 +10,9 @@ Go libraries and tools for working with [Lean 4](https://lean-lang.org).
 | Check unsaved Lean source with the language server | [editor](editor) |
 | Call compiled Lean functions from Go without cgo | [lean](doc.go), [liblean](liblean) |
 
+See [corpus extraction and kernel checking](docs/synthesis.md) for proof terms,
+cross-version identities and repeated conjecture checks.
+
 See [verification manifests and offline indexes](docs/verification.md) and
 [upgrade rehearsals](docs/rehearsal.md) for checking a project across changes.
 See [experimental vet tools](exp/README.md) for source previews, compiled axiom checks and Go bridge checks.

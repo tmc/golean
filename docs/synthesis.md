@@ -1,0 +1,100 @@
+# Extracting terms and checking conjectures
+
+Use a trusted Lake project, packages and toolchain. Build the modules first.
+The experimental checker consumes kernel expressions. To iterate on Lean
+source, tactics or notation, use [editor.Session](../editor) for unsaved
+edits and diagnostics.
+
+## Export a corpus
+
+From the GoLean checkout, run
+
+    GOWORK=off go install ./exp/cmd/leancorpus
+    cd examples/hello
+    lake build Hello
+    leancorpus -out hello.jsonl Hello
+
+Omit the module list to discover locally built modules. This covers the
+local build tree, including old artifacts if present. Use a clean build
+when coverage matters. Pass -internal to include internal names or
+-types-only to omit proof and definition bodies. All flags precede modules.
+The tool imports the selected modules together, without loading project
+extensions, then walks each module's own constants. It does not search
+the entire environment for each declaration. A private temporary file
+holds one JSON record per line until Lean finishes and the inputs pass
+validation. Use -out for atomic replacement. Discard stdout on error.
+
+Each golean.synthesis/v1 record carries a declaration id derived from its
+structured Lean name and kind, a statementID, and a bodyID when available.
+Join snapshots by id and compare the other two separately. A module move
+does not change the id. Renames do. A statement match is structural and
+does not establish equivalence of definitions behind the statement.
+bodyStatus distinguishes present, omitted and unavailable. An unavailable
+proof cannot be replayed.
+
+## Generate terms
+
+The statement and body arrays are separate postorder DAGs. Child indices
+refer to earlier rows in the same array. The final row is the root.
+A missing index means zero. The supported shapes are
+
+| kind | fields |
+| --- | --- |
+| bvar | index, counting outward from the nearest binder |
+| forall, lambda | args [domain, body], binder, optional hint |
+| let | args [type, value, body], nonDep, optional hint |
+| const | name components and universe levels |
+| sort | one universe in levels |
+| app | args [function, argument] |
+| proj | structure name, field index and args [object] |
+| nat, string | literal as text |
+
+Binder styles are default, implicit, strictImplicit and instImplicit.
+Only the final child of a binder enters its scope. A shared node can
+appear in several scopes. Resolve each bvar in its occurrence's context.
+A name component has text and an optional numeric flag. Universe levels
+are zero, param with a positional index, succ with one child, and max
+or imax with two children. Universe children are nested in args.
+The expression identity includes the universe arity and binder style.
+It ignores binder hints, universe spelling, metadata and DAG sharing.
+These hashes are separate from the environment package's v1 hashes.
+
+## Check generated statements and proofs
+
+Replay a theorem from the exported corpus with jq.
+
+    jq -sc '[.[] | select(.name == "Hello.add_zero") |
+      {parameters: (.universes | length), statement, proof: .body}]' hello.jsonl |
+      leancorpus -check Hello
+
+For iterative search, run one process per project and module set.
+
+    leancorpus -serve Hello
+
+Send successive JSON arrays to stdin. Each response is one JSON line
+with provenance and results in request order. For example, send
+
+    [{"statement":[{"kind":"const","name":[{"text":"False"}]}]}]
+    [{"statement":[{"kind":"const","name":[{"text":"True"}]}],"proof":[{"kind":"const","name":[{"text":"True"},{"text":"intro"}]}]}]
+
+The first result is proposition. Even False is a well-formed proposition.
+The second result is proved. The checker tests each supplied proof as a
+fresh kernel theorem and discards that temporary environment. Inspect the
+reported transitive axioms before accepting any proof. A dependency on
+sorryAx produces sorry. Other negative statuses are ill_typed,
+not_proposition and invalid_proof. The latter includes kernel rejection
+for resource limits. Use a proof field for every candidate when seeking
+proofs. A missing or null proof requests only proposition checking.
+
+-check exits unsuccessfully on any negative result. -serve keeps running
+after negative results. Malformed graphs, changed build inputs and worker
+failures end the request stream. In Go, use synthesis.Open once, call
+Checker.Check repeatedly, then Close. The checker hashes local sources
+and build artifacts around each batch. Batch multiple candidates to
+amortize that cost. Reopen on external dependency changes. Serialize
+rebuilds and inspection. Digest comparisons cannot detect edits reverted
+before the closing check or establish that a build came from its sources.
+
+The stdio protocol is an agent integration point. It accepts structured
+terms only, with no source evaluation or network listener. Lake can run
+code with your permissions. This is not a sandbox.
