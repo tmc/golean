@@ -1,0 +1,42 @@
+name: Axiom closure
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The native profiles used by TestDriverPolicy cover Apple silicon.
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        lean: [v4.29.1, v4.34.0, v4.36.0, v4.37.1]
+    env:
+      GOLEAN_TEST_RELEASE: ${{ matrix.lean }}
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install the pinned Lean release
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.1.2/elan-aarch64-apple-darwin.tar.gz
+          echo '79f4c33e497cd50864de2388fafff43f7ca98bd27f63847fb6a6b59102ae1fd1  elan.tar.gz' | shasum -a 256 -c -
+          tar xzf elan.tar.gz
+          ./elan-init -y --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "leanprover/lean4:$GOLEAN_TEST_RELEASE"
+      - name: Check environment and compiler
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/axioms.log"
+          go test -count=1 -v ./environment ./compiler | tee "$log"
+          for test in TestProjectionAxioms TestDriverProjectionAxioms TestDriverPolicy; do
+            if ! grep -q "^--- PASS: $test " "$log"; then
+              echo "$test did not run to completion" >&2
+              exit 1
+            fi
+          done
