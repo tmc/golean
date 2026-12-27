@@ -1,0 +1,321 @@
+package environment
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tmc/golean/lake"
+	"github.com/tmc/golean/toolchain"
+)
+
+// Session is a persistent Lean environment inspection worker started via
+// `lake env lean --run Query.lean --serve`. It amortizes Lake startup and
+// script elaboration across many inspection calls while still running a fresh
+// `importModules` per request so newly built .olean files are picked up
+// immediately. Only open sessions on trusted projects.
+type Session struct {
+	mu     sync.Mutex
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	out    *bufio.Reader
+	stderr stderrBuffer
+	tmpDir string
+	closed bool
+}
+
+type stderrBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rem := (64 << 10) - b.buf.Len(); rem > 0 {
+		b.buf.Write(p[:min(len(p), rem)])
+	}
+	return len(p), nil
+}
+
+// OpenSession starts a persistent inspection worker for project directory root
+// using the verified toolchain tc. Close the session when finished.
+func OpenSession(ctx context.Context, tc toolchain.Toolchain, root string) (*Session, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "golean-env-session-")
+	if err != nil {
+		return nil, err
+	}
+	scriptPath := filepath.Join(tmp, "Query.lean")
+	if err := os.WriteFile(scriptPath, source, 0600); err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	cmd := lake.Command(context.Background(), tc, absRoot, "env", "lean", "--run", scriptPath, "--serve")
+	isolateProcessGroup(cmd)
+	cmd.WaitDelay = time.Second
+
+	s := &Session{cmd: cmd, tmpDir: tmp}
+	cmd.Stderr = &s.stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		in.Close()
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		in.Close()
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	s.in = in
+	s.out = bufio.NewReaderSize(out, 64<<10)
+
+	pingCtx := ctx
+	if _, ok := pingCtx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		pingCtx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
+	if err := s.Ping(pingCtx); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("initialize environment session: %w: %s", err, s.Stderr())
+	}
+	return s, nil
+}
+
+// Stderr returns up to the first 64 KiB written to stderr by the worker.
+func (s *Session) Stderr() string {
+	s.stderr.mu.Lock()
+	defer s.stderr.mu.Unlock()
+	return s.stderr.buf.String()
+}
+
+// Close terminates the worker process and cleans up its temporary script.
+func (s *Session) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked()
+	return nil
+}
+
+func (s *Session) closeLocked() {
+	if s.closed {
+		return
+	}
+	s.closed = true
+	if s.in != nil {
+		_ = s.in.Close()
+	}
+	killProcessGroup(s.cmd)
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Wait()
+	}
+	if s.tmpDir != "" {
+		_ = os.RemoveAll(s.tmpDir)
+	}
+}
+
+type serveRequest struct {
+	Nonce           string   `json:"nonce"`
+	Op              string   `json:"op"`
+	Module          string   `json:"module,omitempty"`
+	Names           []string `json:"names,omitempty"`
+	IncludeTypeExpr bool     `json:"includeTypeExpr"`
+}
+
+// Ping verifies that the persistent Lean worker is alive and responsive.
+func (s *Session) Ping(ctx context.Context) error {
+	var resp struct {
+		OK bool `json:"ok"`
+	}
+	if err := s.call(ctx, serveRequest{Op: "ping"}, &resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		return errors.New("environment session ping failed")
+	}
+	return nil
+}
+
+// List returns the sorted, non-internal declarations defined in module.
+func (s *Session) List(ctx context.Context, module string) ([]string, error) {
+	var r struct{ Names []string }
+	if err := s.call(ctx, serveRequest{Op: "list", Module: module}, &r); err != nil {
+		return nil, err
+	}
+	if r.Names == nil {
+		return nil, fmt.Errorf("missing declaration list")
+	}
+	return r.Names, nil
+}
+
+// Lookup reads a fully qualified declaration visible from module.
+func (s *Session) Lookup(ctx context.Context, module, name string) (*Declaration, error) {
+	if name == "" {
+		return nil, fmt.Errorf("empty declaration name")
+	}
+	var d Declaration
+	if err := s.call(ctx, serveRequest{Op: "lookup", Module: module, Names: []string{name}}, &d); err != nil {
+		return nil, err
+	}
+	if d.Name != name || d.Kind == "" || len(d.TypeExpr) == 0 || d.Axioms == nil {
+		return nil, fmt.Errorf("incomplete declaration for %q", name)
+	}
+	return &d, nil
+}
+
+// Summarize reads declaration summaries in request order using one module import.
+func (s *Session) Summarize(ctx context.Context, module string, names ...string) ([]Summary, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no declarations requested")
+	}
+	for _, n := range names {
+		if n == "" {
+			return nil, fmt.Errorf("empty declaration name")
+		}
+	}
+	var rows []Summary
+	if err := s.call(ctx, serveRequest{Op: "summary", Module: module, Names: names}, &rows); err != nil {
+		return nil, err
+	}
+	if len(rows) != len(names) {
+		return nil, fmt.Errorf("got %d summaries for %d declarations", len(rows), len(names))
+	}
+	for i, row := range rows {
+		if row.Name != names[i] || row.Module == "" || row.Kind == "" || row.Type == "" || row.Axioms == nil {
+			return nil, fmt.Errorf("incomplete summary for %q", names[i])
+		}
+	}
+	return rows, nil
+}
+
+// Inspect returns full [Inspection] records for names (or all non-internal
+// declarations defined in module when names is empty).
+func (s *Session) Inspect(ctx context.Context, module string, names ...string) ([]Inspection, error) {
+	for _, n := range names {
+		if n == "" {
+			return nil, fmt.Errorf("empty declaration name")
+		}
+	}
+	var rows []Inspection
+	req := serveRequest{
+		Op:              "inspect",
+		Module:          module,
+		Names:           names,
+		IncludeTypeExpr: true,
+	}
+	if err := s.call(ctx, req, &rows); err != nil {
+		return nil, err
+	}
+	if err := finalizeInspections(rows, names); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (s *Session) call(ctx context.Context, req serveRequest, out any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("environment session is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	req.Nonce = rand.Text()
+	line, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+
+	type result struct {
+		payload  []byte
+		queryErr string
+		ioErr    error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		if _, err := s.in.Write(line); err != nil {
+			ch <- result{ioErr: err}
+			return
+		}
+		okPrefix := []byte("query " + req.Nonce + " ")
+		errPrefix := []byte("error " + req.Nonce + " ")
+		const maxLineBytes = 64 << 20
+		for {
+			raw, err := readLineBounded(s.out, maxLineBytes)
+			if err != nil {
+				ch <- result{ioErr: err}
+				return
+			}
+			raw = bytes.TrimRight(raw, "\r\n")
+			if rest, ok := bytes.CutPrefix(raw, okPrefix); ok {
+				ch <- result{payload: rest}
+				return
+			}
+			if rest, ok := bytes.CutPrefix(raw, errPrefix); ok {
+				var msg string
+				if err := json.Unmarshal(rest, &msg); err != nil {
+					msg = string(rest)
+				}
+				ch <- result{queryErr: msg}
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		s.closeLocked()
+		return ctx.Err()
+	case r := <-ch:
+		if r.ioErr != nil {
+			s.closeLocked()
+			return fmt.Errorf("environment session %s: %w", req.Op, r.ioErr)
+		}
+		if r.queryErr != "" {
+			return fmt.Errorf("query %s: %s", req.Module, r.queryErr)
+		}
+		if err := json.Unmarshal(r.payload, out); err != nil {
+			return fmt.Errorf("decode %s response: %w", req.Op, err)
+		}
+		return nil
+	}
+}
+
+func readLineBounded(r *bufio.Reader, limit int) ([]byte, error) {
+	var buf bytes.Buffer
+	for {
+		chunk, isPrefix, err := r.ReadLine()
+		if err != nil {
+			return nil, err
+		}
+		if buf.Len()+len(chunk) > limit {
+			return nil, errors.New("environment session line exceeds limit")
+		}
+		buf.Write(chunk)
+		if !isPrefix {
+			return buf.Bytes(), nil
+		}
+	}
+}

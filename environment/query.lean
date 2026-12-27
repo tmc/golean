@@ -148,11 +148,62 @@ def runAction (env : Environment) (mod : Name) (mode : String) (ns : List Name) 
   let (data, _) ← (action.run' {} {}).toIO ctx {env}
   return data
 
+partial def serveLoop : IO Unit := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  let line ← stdin.getLine
+  if line.isEmpty then
+    return
+  let trimmed := line.trimAscii.toString
+  if trimmed.isEmpty then
+    serveLoop
+    return
+  let parsed ←
+    try
+      let j ← IO.ofExcept (Json.parse trimmed)
+      let nonce ← IO.ofExcept (j.getObjValAs? String "nonce")
+      pure (Except.ok (nonce, j))
+    catch e =>
+      pure (Except.error (toString e))
+  match parsed with
+  | .error err =>
+    stdout.putStrLn s!"error  {(toJson err).compress}"
+    stdout.flush
+  | .ok (nonce, j) =>
+    try
+      let op ← IO.ofExcept (j.getObjValAs? String "op")
+      if op == "ping" then
+        let ok := Json.mkObj [("ok", toJson true)]
+        stdout.putStrLn s!"query {nonce} {ok.compress}"
+        stdout.flush
+      else
+        let modStr ← IO.ofExcept (j.getObjValAs? String "module")
+        let nameStrs : List String := match j.getObjValAs? (Array String) "names" with
+          | .ok arr => arr.toList
+          | .error _ => []
+        let includeTypeExpr : Bool := match j.getObjValAs? Bool "includeTypeExpr" with
+          | .ok b => b
+          | .error _ => true
+        let mod ← Inspect.parse modStr
+        let ns ← nameStrs.mapM Inspect.parse
+        let env ← importModules #[{module := mod}] {} (loadExts := true)
+        let data ← runAction env mod op ns includeTypeExpr
+        stdout.putStrLn s!"query {nonce} {data.compress}"
+        stdout.flush
+    catch e =>
+      let msg := toJson (toString e)
+      stdout.putStrLn s!"error {nonce} {msg.compress}"
+      stdout.flush
+  serveLoop
+
 end Inspect
 
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   enableInitializersExecution
+  if args == ["--serve"] then
+    Inspect.serveLoop
+    return
   let root :: mode :: args := args | throw <| .userError "expected module and query"
   let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
   let mod ← Inspect.parse root
