@@ -1,0 +1,49 @@
+# Experimental verification checks
+
+Run these commands from the GoLean checkout against trusted projects.
+Lake builds and Lean module imports can execute project code.
+
+    go run ./exp/cmd/leanvet -root /path/to/project -mod Demo -json
+    go run ./exp/cmd/leanvet -fast -strict -root /path/to/project
+    go run ./exp/cmd/goleanvet -manifest /path/to/bridge.json -fast -json
+
+Full inspection builds selected modules, checks transitive axioms against
+a policy allowing the three core axioms, and reports unsafe and external
+dependencies. Use -allow-compiler to allow compiler axioms. Without -mod,
+simple lakefile.toml library names and their submodules are discovered.
+For other layouts specify -mod. Review uninspected modules. The leanvet
+-no-build shortcut checks source timestamps for selected modules only.
+It cannot establish freshness of imported dependencies.
+
+Fast preview scans source. It cannot establish the absence of sorryAx.
+Full mode treats source matches as hints. The compiled checks examine
+weak-head reduction to True and False hypotheses, and use theorem
+dependencies within the selected modules to look for unused Checked
+witnesses. These are limited checks, not a kernel replay.
+
+A bridge manifest uses paths relative to the JSON file.
+
+    {
+      "lean_root": "lean",
+      "go_dirs": ["cmd/check"],
+      "bridges": [{
+        "lean_file": "lean/Bridge.lean",
+        "exports": ["check_input"],
+        "wire_tags": ["A"],
+        "wire_subkinds": ["input"],
+        "verdicts": ["UNKNOWN", "FINDING"]
+      }],
+      "tracked_fields": ["condition"],
+      "subsystems": ["Model"]
+    }
+
+Contracts compare named exports and optional literal sets by file.
+Go checks use local type information and syntax. They look for unused
+fields, unchecked step limits, unknown diagnostics, and mismatched
+literal protocol values. They cannot follow arbitrary data flow.
+Check coverage.limitations for missing imports and unrecognized encoders.
+Each -go directory contributes non-test Go files without build filtering.
+
+Exit 2 means setup or inspection failed. Exit 1 means at least one error
+or critical finding, or a warning with -strict. Review coverage and
+skipped checks even after exit 0.

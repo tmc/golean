@@ -94,6 +94,19 @@ def inspectOne (env : Environment) (n : Name) (includeTypeExpr : Bool) : MetaM J
       if dci.isUnsafe then unsafeDeps := unsafeDeps.push dep
     if isExtern env dep then externDeps := externDeps.push dep
     if (Compiler.getImplementedBy? env dep).isSome then implByDeps := implByDeps.push dep
+  let mut owners := []
+  for dep in externDeps ++ implByDeps do
+    owners := (dep.toString, toJson (owner env dep).toString) :: owners
+  let (trueGoal, falseHyp, checked) ← if let .thmInfo _ := ci then
+    forallTelescope ci.type fun xs goal => do
+      let mut absurd := false
+      for x in xs do
+        if (← whnf (← inferType x)).isConstOf ``False then absurd := true
+      let checked := match goal.getAppFn.constName? with
+        | some (.str _ "Checked") => true
+        | _ => false
+      return ((← whnf goal).isConstOf ``True, absurd, checked)
+    else pure (false, false, false)
   let typeExprJson := if includeTypeExpr then toJson (nodes ci.levelParams ci.type) else Json.null
   return Json.mkObj [
     ("name", toJson n.toString),
@@ -111,6 +124,10 @@ def inspectOne (env : Environment) (n : Name) (includeTypeExpr : Bool) : MetaM J
     ("extern", toJson (isExtern env n)),
     ("implementedBy", toJson ((Compiler.getImplementedBy? env n).map toString)),
     ("unsafeDeps", toJson (names unsafeDeps)),
+    ("dependencyModules", Json.mkObj owners),
+    ("trueConclusion", toJson trueGoal),
+    ("falseHypothesis", toJson falseHyp),
+    ("checkedConclusion", toJson checked),
     ("externDeps", toJson (names externDeps)),
     ("implementedByDeps", toJson (names implByDeps))]
 

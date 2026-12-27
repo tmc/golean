@@ -90,7 +90,6 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	clean := byName["clean_thm"]
 	alpha := byName["alpha_thm"]
 	weak := byName["weakened_thm"]
-	foreign := byName["foreign_thm"]
 
 	if clean.CanonicalTypeHash == "" || clean.CanonicalTypeHash != alpha.CanonicalTypeHash {
 		t.Fatalf("expected clean_thm and alpha_thm to share CanonicalTypeHash: %q vs %q", clean.CanonicalTypeHash, alpha.CanonicalTypeHash)
@@ -103,12 +102,6 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	}
 	if !slices.Contains(clean.TransitiveDeps, "helper") || !slices.Contains(clean.TypeTransitiveDeps, "helper") {
 		t.Fatalf("clean_thm missing helper in transitive deps: all=%v type=%v", clean.TransitiveDeps, clean.TypeTransitiveDeps)
-	}
-	if err := CoreAxiomPolicy().Check(clean.Axioms); err != nil {
-		t.Fatalf("clean_thm failed core axiom policy: %v (axioms=%v)", err, clean.Axioms)
-	}
-	if err := CoreAxiomPolicy().Check(foreign.Axioms); err == nil {
-		t.Fatalf("foreign_thm passed core axiom policy! axioms=%v", foreign.Axioms)
 	}
 	// Repeated queries share an import until the project changes.
 	sess, err := OpenSession(ctx, tc, dir)

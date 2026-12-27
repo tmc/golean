@@ -23,6 +23,13 @@ func QueryHash() [32]byte {
 // type expression, canonical statement hashes, transitive axioms, transitive
 // constant dependencies, and unsafe/extern/implementedBy dependency flags.
 type Inspection struct {
+	// DependencyModules gives the defining module of each external or replaced dependency.
+	DependencyModules map[string]string `json:"dependencyModules,omitempty"`
+	// TrueConclusion and FalseHypothesis use Lean weak-head reduction under binders.
+	TrueConclusion  bool `json:"trueConclusion,omitempty"`
+	FalseHypothesis bool `json:"falseHypothesis,omitempty"`
+	// CheckedConclusion recognizes a conclusion headed by a constant named Checked.
+	CheckedConclusion  bool       `json:"checkedConclusion,omitempty"`
 	Provenance         Provenance `json:"provenance"`
 	Name               string     `json:"name"`
 	Module             string     `json:"module"`
