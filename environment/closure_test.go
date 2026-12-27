@@ -64,6 +64,9 @@ theorem clean : True := True.intro
 		t.Fatal(err)
 	}
 	for _, r := range rows {
+		if r.Provenance.Root != "Fix" || r.Provenance.Toolchain != tc.Identity() || len(r.Provenance.BuildSHA256) != 64 || r.Provenance.QuerySHA256 != fmt.Sprintf("%x", QueryHash()) {
+			t.Fatalf("summary provenance: %+v", r.Provenance)
+		}
 		var want []string
 		switch r.Name {
 		case "clean":
@@ -80,6 +83,9 @@ theorem clean : True := True.intro
 	d, err := Lookup(ctx, dir, "Fix", "use5")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.Provenance != rows[0].Provenance {
+		t.Fatal("lookup and summary inputs differ")
 	}
 	if !slices.Equal(d.Axioms, []string{"sorryAx"}) {
 		t.Errorf("lookup use5: %v", d.Axioms)

@@ -5,18 +5,14 @@ package environment
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
-	"github.com/tmc/golean/worker"
 )
 
 //go:embed query.lean
@@ -41,20 +37,21 @@ type Node struct {
 // edges. Users are direct reverse edges in the imported environment.
 // Axioms are transitive. An unavailable body is nil.
 type Declaration struct {
-	Name          string   `json:"name"`
-	Module        string   `json:"module"`
-	Kind          string   `json:"kind"`
-	Type          string   `json:"type"`
-	Universes     []string `json:"universes"`
-	TypeExpr      []Node   `json:"typeExpr"`
-	Body          []Node   `json:"body"`
-	TypeUses      []string `json:"typeUses"`
-	BodyUses      []string `json:"bodyUses"`
-	Users         []string `json:"users"`
-	Axioms        []string `json:"axioms"`
-	Unsafe        bool     `json:"unsafe"`
-	Extern        bool     `json:"extern"`
-	ImplementedBy *string  `json:"implementedBy"`
+	Provenance    Provenance `json:"provenance"`
+	Name          string     `json:"name"`
+	Module        string     `json:"module"`
+	Kind          string     `json:"kind"`
+	Type          string     `json:"type"`
+	Universes     []string   `json:"universes"`
+	TypeExpr      []Node     `json:"typeExpr"`
+	Body          []Node     `json:"body"`
+	TypeUses      []string   `json:"typeUses"`
+	BodyUses      []string   `json:"bodyUses"`
+	Users         []string   `json:"users"`
+	Axioms        []string   `json:"axioms"`
+	Unsafe        bool       `json:"unsafe"`
+	Extern        bool       `json:"extern"`
+	ImplementedBy *string    `json:"implementedBy"`
 }
 
 // Lookup reads a fully qualified declaration visible from module.
@@ -86,11 +83,12 @@ func List(ctx context.Context, dir, module string) ([]string, error) {
 
 // Summary describes a declaration and its transitive axioms.
 type Summary struct {
-	Name   string   `json:"name"`
-	Module string   `json:"module"`
-	Kind   string   `json:"kind"`
-	Type   string   `json:"type"`
-	Axioms []string `json:"axioms"`
+	Provenance Provenance `json:"provenance"`
+	Name       string     `json:"name"`
+	Module     string     `json:"module"`
+	Kind       string     `json:"kind"`
+	Type       string     `json:"type"`
+	Axioms     []string   `json:"axioms"`
 }
 
 // Summarize reads declarations in request order with one module import.
@@ -134,23 +132,7 @@ func query(ctx context.Context, dir, module string, v any, mode string, names ..
 	if err := lake.Check(ctx, tc, root); err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp("", "golean-query-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	path := filepath.Join(tmp, "Query.lean")
-	if err := os.WriteFile(path, source, 0600); err != nil {
-		return err
-	}
-	args := []string{"env", "lean", "--run", path, module, mode}
-	cmd := lake.Command(ctx, tc, root, append(args, names...)...)
-	nonce := rand.Text()
-	data, err := worker.Run(ctx, cmd, []byte(nonce+"\n"), 64<<20)
-	if err != nil {
-		return fmt.Errorf("query %s: %w", module, err)
-	}
-	return decode(data, nonce, v)
+	return queryWithToolchain(ctx, tc, root, module, v, mode, names...)
 }
 
 func decode(data []byte, nonce string, v any) error {

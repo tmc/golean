@@ -283,14 +283,9 @@ func (s *Session) call(ctx context.Context, req serveRequest, out any) error {
 	if s.closed {
 		return queryErr
 	}
-	after, err := buildDigest(ctx, s.root)
-	if err != nil {
+	if err := finishQuery(ctx, s.tc, s.root, req.Module, digest, out); err != nil {
 		s.closeLocked()
 		return err
-	}
-	if after != digest {
-		s.closeLocked()
-		return errors.New("project inputs changed during inspection")
 	}
 	return queryErr
 }

@@ -44,6 +44,19 @@ With a name, it also returns expression nodes, direct dependencies and
 direct users in the imported environment. Each invocation starts a Lean
 process. Rebuild changed sources and imports before querying.
 
+Each declaration returned by `Lookup`, `Summarize`, or `Inspect` includes
+`Provenance`. It records the toolchain identity, imported root module,
+query script hash and project-local build digest. The defining module
+can differ from the root. The digest covers relative paths and contents
+of .olean files, private and server data, .ir files and Lake configuration.
+It excludes external packages outside the project, linked directories and
+native plugins. Rebuild before querying and avoid concurrent writes.
+Inspection alone establishes neither kernel replay nor axiom acceptance.
+
+For repeated interactive queries, `environment.OpenSession` reuses one
+import. Close the session when done. Switching modules or changing local
+build inputs restarts the worker. Reopen after changes to external inputs.
+
 ## Call compiled Lean from Go
 
 The root package uses [purego](https://github.com/ebitengine/purego)

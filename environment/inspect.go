@@ -23,26 +23,27 @@ func QueryHash() [32]byte {
 // type expression, canonical statement hashes, transitive axioms, transitive
 // constant dependencies, and unsafe/extern/implementedBy dependency flags.
 type Inspection struct {
-	Name               string   `json:"name"`
-	Module             string   `json:"module"`
-	Kind               string   `json:"kind"`
-	Type               string   `json:"type"`
-	NormalizedType     string   `json:"normalizedType,omitempty"`
-	Universes          []string `json:"universes"`
-	TypeExpr           []Node   `json:"typeExpr,omitempty"`
-	CanonicalTypeHash  string   `json:"canonicalTypeHash,omitempty"`
-	ExactTypeHash      string   `json:"exactTypeHash,omitempty"`
-	Axioms             []string `json:"axioms"`
-	TypeUses           []string `json:"typeUses"`
-	BodyUses           []string `json:"bodyUses"`
-	TransitiveDeps     []string `json:"transitiveDeps"`
-	TypeTransitiveDeps []string `json:"typeTransitiveDeps"`
-	Unsafe             bool     `json:"unsafe"`
-	Extern             bool     `json:"extern"`
-	ImplementedBy      *string  `json:"implementedBy"`
-	UnsafeDeps         []string `json:"unsafeDeps"`
-	ExternDeps         []string `json:"externDeps"`
-	ImplementedByDeps  []string `json:"implementedByDeps"`
+	Provenance         Provenance `json:"provenance"`
+	Name               string     `json:"name"`
+	Module             string     `json:"module"`
+	Kind               string     `json:"kind"`
+	Type               string     `json:"type"`
+	NormalizedType     string     `json:"normalizedType,omitempty"`
+	Universes          []string   `json:"universes"`
+	TypeExpr           []Node     `json:"typeExpr,omitempty"`
+	CanonicalTypeHash  string     `json:"canonicalTypeHash,omitempty"`
+	ExactTypeHash      string     `json:"exactTypeHash,omitempty"`
+	Axioms             []string   `json:"axioms"`
+	TypeUses           []string   `json:"typeUses"`
+	BodyUses           []string   `json:"bodyUses"`
+	TransitiveDeps     []string   `json:"transitiveDeps"`
+	TypeTransitiveDeps []string   `json:"typeTransitiveDeps"`
+	Unsafe             bool       `json:"unsafe"`
+	Extern             bool       `json:"extern"`
+	ImplementedBy      *string    `json:"implementedBy"`
+	UnsafeDeps         []string   `json:"unsafeDeps"`
+	ExternDeps         []string   `json:"externDeps"`
+	ImplementedByDeps  []string   `json:"implementedByDeps"`
 }
 
 // Inspect imports module once and returns full [Inspection] records for names.
@@ -87,6 +88,10 @@ func queryWithToolchain(ctx context.Context, tc toolchain.Toolchain, root, modul
 		ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 	}
+	before, err := buildDigest(ctx, root)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp("", "golean-query-")
 	if err != nil {
 		return err
@@ -106,7 +111,10 @@ func queryWithToolchain(ctx context.Context, tc toolchain.Toolchain, root, modul
 		}
 		return fmt.Errorf("query %s: %w", module, err)
 	}
-	return decode(res.Stdout, nonce, v)
+	if err := decode(res.Stdout, nonce, v); err != nil {
+		return err
+	}
+	return finishQuery(ctx, tc, root, module, before, v)
 }
 
 func finalizeInspections(rows []Inspection, requested []string) error {

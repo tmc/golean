@@ -127,10 +127,13 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 		t.Fatalf("unexpected Session.Inspect result: %+v", sRows)
 	}
 
+	if clean.Provenance.Root != "Demo" || clean.Provenance.Toolchain != tc.Identity() || clean.Provenance != sRows[0].Provenance {
+		t.Fatalf("session provenance: %+v, want %+v", sRows[0].Provenance, clean.Provenance)
+	}
 	first := sess.cmd
 	for range 2 {
 		rows, err := sess.Summarize(ctx, "Demo", "clean_thm")
-		if err != nil || len(rows) != 1 || rows[0].Name != "clean_thm" || sess.cmd != first {
+		if err != nil || len(rows) != 1 || rows[0].Name != "clean_thm" || rows[0].Provenance != clean.Provenance || sess.cmd != first {
 			t.Fatalf("warm summary = %v, %v", rows, err)
 		}
 	}
@@ -159,6 +162,9 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	}
 	if len(addedRows) != 1 || addedRows[0].Kind != "theorem" {
 		t.Fatalf("unexpected added_thm inspection: %+v", addedRows)
+	}
+	if addedRows[0].Provenance.BuildSHA256 == clean.Provenance.BuildSHA256 {
+		t.Fatal("stale build digest after rebuild")
 	}
 	rebuilt := sess.cmd
 	if _, err := sess.Summarize(ctx, "Init", "True.intro"); err != nil {
