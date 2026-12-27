@@ -48,3 +48,16 @@ Exit 2 means setup or inspection failed or a full audit was incomplete.
 Both commands accept -exclude-mod for intentional module omissions. Exit 1 means at least one error
 or critical finding, or a warning with -strict. Review coverage and
 skipped checks even after exit 0.
+
+## Compare declarations
+
+Capture a built module before and after a change. Rebuild before each capture.
+
+    go run ./exp/cmd/leandiff snapshot -o before.json /path/to/project Demo
+    go run ./exp/cmd/leandiff snapshot -o after.json /path/to/project Demo
+    go run ./exp/cmd/leandiff -strict -json before.json after.json
+
+Use `-strict` to fail on incomplete evidence. Dependencies outside the
+captured modules can leave a comparison incomplete even when statement
+hashes match. The optional reference tests read `modules-before.jsonl` and
+`modules-after.jsonl` from `GOLEAN_TEST_DIFF_REFERENCE`.
