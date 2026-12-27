@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.1.1 (proposed)
+## v0.1.1
 
 In v0.1.0, a project's own pretty-printer hooks or initializers could
 change the axioms reported by a query, including hiding `sorryAx`.
