@@ -44,6 +44,10 @@ type Options struct {
 	NoBuild bool
 	// ExcludeDirs lists directory basenames to skip (".lake" and ".git" are always skipped).
 	ExcludeDirs []string
+	// Toolchain optionally overrides [toolchain.Subprocess] when running
+	// compiled environment inspection (for example, to rehearse an unembedded
+	// local toolchain candidate).
+	Toolchain *toolchain.Toolchain
 }
 
 type leanFile struct {
@@ -135,7 +139,7 @@ func Run(ctx context.Context, opts Options) (*vet.Report, error) {
 		analyzers = append(analyzers, vet.Func{
 			Rule: "env-audit",
 			Fn: func(ctx context.Context, _ vet.Target) ([]vet.Diagnostic, error) {
-				return checkEnvironment(ctx, absRoot, opts.Modules, policy, &examined, files, opts.NoBuild)
+				return checkEnvironment(ctx, absRoot, opts.Modules, policy, &examined, files, opts.NoBuild, opts.Toolchain)
 			},
 		})
 	}
@@ -429,14 +433,22 @@ func checkOrphanCheckedSource(files []leanFile) []vet.Diagnostic {
 	return ds
 }
 
-func checkEnvironment(ctx context.Context, root string, modules []string, policy axioms.AxiomPolicy, examined *vet.Examined, files []leanFile, noBuild bool) ([]vet.Diagnostic, error) {
+func checkEnvironment(ctx context.Context, root string, modules []string, policy axioms.AxiomPolicy, examined *vet.Examined, files []leanFile, noBuild bool, overrideTC *toolchain.Toolchain) ([]vet.Diagnostic, error) {
 	projRoot, err := toolchain.Find(root)
 	if err != nil {
 		return nil, fmt.Errorf("find lean toolchain: %w", err)
 	}
-	tc, err := toolchain.Subprocess(ctx, projRoot)
-	if err != nil {
-		return nil, fmt.Errorf("resolve lean toolchain: %w", err)
+	var tc toolchain.Toolchain
+	if overrideTC != nil {
+		if overrideTC.Root == "" {
+			return nil, fmt.Errorf("resolve lean toolchain: empty toolchain root")
+		}
+		tc = *overrideTC
+	} else {
+		tc, err = toolchain.Subprocess(ctx, projRoot)
+		if err != nil {
+			return nil, fmt.Errorf("resolve lean toolchain: %w", err)
+		}
 	}
 	if err := lake.Check(ctx, tc, projRoot); err != nil {
 		return nil, err
