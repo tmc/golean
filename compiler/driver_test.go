@@ -136,3 +136,62 @@ axiom replacement : @slow = @fast
 		t.Fatalf("missing replacement axiom: %+v", d.Axioms)
 	}
 }
+
+// The compiler erases the reference to use5. The driver must still
+// report the sorry reachable through the constructor of G5.
+func TestDriverProjectionAxioms(t *testing.T) {
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE to a reviewed release")
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"lean-toolchain": "leanprover/lean4:" + pin + "\n",
+		"lakefile.toml":  "name = \"probe\"\n[[lean_lib]]\nname = \"Probe\"\n",
+		"Probe.lean": `def Hole : Prop := sorry
+structure G5 : Prop where
+  cap : True
+  each : Hole
+theorem use5 (g : G5) : True := g.cap
+@[export Hidden] def hidden (x : UInt32) : UInt32 :=
+  let _ := use5
+  x
+@[export Clean] def cleanExport (x : UInt32) : UInt32 := x
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	tc, err := toolchain.Subprocess(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lake.Command(ctx, tc, dir, "build", "Probe").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	r, err := Inspect(ctx, tc, dir, "Probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := r.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"hidden": {"sorryAx"}, "cleanExport": nil}
+	for _, row := range d.Axioms {
+		a, ok := want[row.Decl]
+		if !ok {
+			t.Errorf("unexpected export %s", row.Decl)
+			continue
+		}
+		if !slices.Equal(row.Axioms, a) {
+			t.Errorf("%s axioms = %v, want %v", row.Decl, row.Axioms, a)
+		}
+		delete(want, row.Decl)
+	}
+	for name := range want {
+		t.Errorf("missing export %s", name)
+	}
+}
