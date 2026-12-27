@@ -7,3 +7,9 @@ import _ "embed"
 //
 //go:embed prelude.lean
 var Prelude string
+
+// Query implements environment queries and persistent sessions.
+// Append it to Prelude before passing the script to Lean.
+//
+//go:embed query.lean
+var Query string

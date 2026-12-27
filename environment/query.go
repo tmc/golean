@@ -5,7 +5,6 @@ package environment
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -15,10 +14,7 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-//go:embed query.lean
-var querySource string
-
-var source = []byte(leanquery.Prelude + querySource)
+var source = []byte(leanquery.Prelude + leanquery.Query)
 
 // Node is one Lean expression. Args indexes earlier nodes in the same
 // slice. The last node is the root. Bound variables use de Bruijn indices.
