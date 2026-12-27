@@ -135,11 +135,8 @@ func installQuery(ctx context.Context, dir, key, tmp string, build func(string) 
 			return "", err
 		}
 		path := filepath.Join(stage, "query")
-		data, err = readOwned(path)
+		data, err = readOwned(path, true)
 		if err != nil {
-			return "", err
-		}
-		if err := os.Chmod(path, 0600); err != nil {
 			return "", err
 		}
 		sum := sha256.Sum256(data)
@@ -168,7 +165,7 @@ func installQuery(ctx context.Context, dir, key, tmp string, build func(string) 
 	return path, nil
 }
 
-func readOwned(path string) ([]byte, error) {
+func readOwned(path string, fresh bool) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -178,8 +175,17 @@ func readOwned(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || fi.Mode().Perm()&0022 != 0 {
+	if !fi.Mode().IsRegular() || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return nil, fmt.Errorf("invalid cached file %s", path)
+	}
+	// The linker respects the caller's umask, including 0002. Normalize
+	// only its fresh output, never an existing cache entry.
+	if fresh {
+		if err := f.Chmod(0600); err != nil {
+			return nil, err
+		}
+	} else if fi.Mode().Perm() != 0600 {
+		return nil, fmt.Errorf("unexpected permissions on %s", path)
 	}
 	if fi.Size() > 128<<20 {
 		return nil, fmt.Errorf("oversized cache file %s", path)
@@ -191,11 +197,11 @@ func verifiedQuery(dir string) ([]byte, error) {
 	if err := privateDir(dir); err != nil {
 		return nil, err
 	}
-	sum, err := readOwned(filepath.Join(dir, "sha256"))
+	sum, err := readOwned(filepath.Join(dir, "sha256"), false)
 	if err != nil {
 		return nil, err
 	}
-	data, err := readOwned(filepath.Join(dir, "query"))
+	data, err := readOwned(filepath.Join(dir, "query"), false)
 	if err != nil {
 		return nil, err
 	}

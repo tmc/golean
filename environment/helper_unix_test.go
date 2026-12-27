@@ -121,7 +121,11 @@ func TestCachePublication(t *testing.T) {
 	var count atomic.Int32
 	build := func(stage string) error {
 		count.Add(1)
-		return os.WriteFile(filepath.Join(stage, "query"), []byte("verified"), 0600)
+		path := filepath.Join(stage, "query")
+		if err := os.WriteFile(path, []byte("verified"), 0600); err != nil {
+			return err
+		}
+		return os.Chmod(path, 0775)
 	}
 	ctx := t.Context()
 	var wg sync.WaitGroup
