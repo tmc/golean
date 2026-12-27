@@ -32,7 +32,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	subsystems := fs.String("subsystems", "", "optional comma-separated Lean subdirectories to check for Go bridge reachability")
 	trackedFields := fs.String("track-fields", "", "optional comma-separated domain IR struct fields to check for write-only drops")
 	mods := fs.String("mod", "", "comma-separated compiled Lean modules to inspect when -fast is false")
-	fast := fs.Bool("fast", false, "source/AST preview mode (required explicitly to skip .olean axiom audit when -lean is set without -mod)")
+	exclude := fs.String("exclude-mod", "", "modules intentionally excluded from compiled inspection")
+	fast := fs.Bool("fast", false, "source/AST preview without compiled inspection")
 	noLeanVet := fs.Bool("no-leanvet", false, "skip Lean-only leanvet checks")
 	jsonOut := fs.Bool("json", false, "emit structured JSON report")
 	strict := fs.Bool("strict", false, "exit 1 on WARNING or higher (default: ERROR or higher)")
@@ -71,6 +72,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "-mod requires a Lean workspace and enabled environment inspection")
 		return 2
 	}
+	if *exclude != "" && len(splitCSV(*exclude)) == 0 {
+		fmt.Fprintln(stderr, "empty -exclude-mod")
+		return 2
+	}
 	var policy *axioms.AxiomPolicy
 	if *allowCompiler {
 		if *fast || *noLeanVet || (*leanRoot == "" && (manifest == nil || manifest.LeanRoot == "")) {
@@ -83,16 +88,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	rep, err := goleanvet.Run(ctx, goleanvet.Options{
-		LeanRoot:      *leanRoot,
-		GoDirs:        dirs,
-		BridgeFiles:   splitCSV(*bridges),
-		Manifest:      manifest,
-		TrackedFields: splitCSV(*trackedFields),
-		Subsystems:    splitCSV(*subsystems),
-		Fast:          *fast,
-		RunLeanVet:    !*noLeanVet && (*leanRoot != "" || (manifest != nil && manifest.LeanRoot != "")),
-		LeanModules:   splitCSV(*mods),
-		Policy:        policy,
+		LeanRoot:       *leanRoot,
+		GoDirs:         dirs,
+		BridgeFiles:    splitCSV(*bridges),
+		Manifest:       manifest,
+		TrackedFields:  splitCSV(*trackedFields),
+		Subsystems:     splitCSV(*subsystems),
+		Fast:           *fast,
+		RunLeanVet:     !*noLeanVet && (*leanRoot != "" || (manifest != nil && manifest.LeanRoot != "")),
+		LeanModules:    splitCSV(*mods),
+		ExcludeModules: splitCSV(*exclude),
+		Policy:         policy,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "goleanvet: %v\n", err)
@@ -116,6 +122,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	failMin := vet.SeverityError
 	if *strict {
 		failMin = vet.SeverityWarning
+	}
+	if rep.Mode == "full" && !rep.Coverage.Complete {
+		return 2
 	}
 	if rep.HasAtLeast(failMin) {
 		return 1

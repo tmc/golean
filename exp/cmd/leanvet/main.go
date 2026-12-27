@@ -55,6 +55,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "-mod requires a Lean workspace and enabled environment inspection")
 		return 2
 	}
+	if *exclude != "" && len(splitCSV(*exclude)) == 0 {
+		fmt.Fprintln(stderr, "empty -exclude-mod")
+		return 2
+	}
 	var policy *axioms.AxiomPolicy
 	if *allowCompiler {
 		if *fast {
@@ -94,6 +98,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	failMin := vet.SeverityError
 	if *strict {
 		failMin = vet.SeverityWarning
+	}
+	if rep.Mode == "full" && !rep.Coverage.Complete {
+		return 2
 	}
 	if rep.HasAtLeast(failMin) {
 		return 1

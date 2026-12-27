@@ -94,6 +94,8 @@ type Options struct {
 	// LeanModules lists Lean modules for full environment inspection when
 	// RunLeanVet is true and Fast is false.
 	LeanModules []string
+	// ExcludeModules explicitly omits modules from full Lean inspection.
+	ExcludeModules []string
 	// Policy controls axiom checking when RunLeanVet is true and Fast is false.
 	Policy *axioms.AxiomPolicy
 }
@@ -132,7 +134,7 @@ func Run(ctx context.Context, opts Options) (*vet.Report, error) {
 		return nil, fmt.Errorf("goleanvet: at least one of GoDirs or LeanRoot must be set")
 	}
 
-	if len(opts.LeanModules) > 0 && (opts.Fast || !opts.RunLeanVet || opts.LeanRoot == "") {
+	if (len(opts.LeanModules) > 0 || len(opts.ExcludeModules) > 0 || opts.Policy != nil) && (opts.Fast || !opts.RunLeanVet || opts.LeanRoot == "") {
 		return nil, fmt.Errorf("goleanvet: modules require enabled Lean inspection and a root")
 	}
 	if err := ctx.Err(); err != nil {
@@ -223,10 +225,11 @@ func Run(ctx context.Context, opts Options) (*vet.Report, error) {
 	rep.Diagnostics = append(rep.Diagnostics, fields...)
 	if opts.RunLeanVet && absLeanRoot != "" {
 		lrep, err := leanvet.Run(ctx, leanvet.Options{
-			Root:    absLeanRoot,
-			Modules: opts.LeanModules,
-			Policy:  opts.Policy,
-			Fast:    opts.Fast,
+			Root:           absLeanRoot,
+			Modules:        opts.LeanModules,
+			ExcludeModules: opts.ExcludeModules,
+			Policy:         opts.Policy,
+			Fast:           opts.Fast,
 		})
 		if err != nil {
 			return nil, err

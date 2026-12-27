@@ -44,6 +44,7 @@ literal protocol values. They cannot follow arbitrary data flow.
 Check coverage.limitations for missing imports and unrecognized encoders.
 Each -go directory contributes non-test Go files without build filtering.
 
-Exit 2 means setup or inspection failed. Exit 1 means at least one error
+Exit 2 means setup or inspection failed or a full audit was incomplete.
+Both commands accept -exclude-mod for intentional module omissions. Exit 1 means at least one error
 or critical finding, or a warning with -strict. Review coverage and
 skipped checks even after exit 0.
