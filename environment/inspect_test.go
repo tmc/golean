@@ -3,6 +3,7 @@ package environment
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -99,4 +100,62 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	if err := CoreAxiomPolicy().Check(foreign.Axioms); err == nil {
 		t.Fatalf("foreign_thm passed core axiom policy! axioms=%v", foreign.Axioms)
 	}
+	// Repeated queries share an import until the project changes.
+	sess, err := OpenSession(ctx, tc, dir)
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	t0 := time.Now()
+	sRows, err := sess.Inspect(ctx, "Demo", "clean_thm", "foreign_thm")
+	d1 := time.Since(t0)
+	if err != nil {
+		t.Fatalf("Session.Inspect 1: %v", err)
+	}
+	if len(sRows) != 2 || sRows[0].CanonicalTypeHash != clean.CanonicalTypeHash {
+		t.Fatalf("unexpected Session.Inspect result: %+v", sRows)
+	}
+
+	first := sess.cmd
+	for range 2 {
+		rows, err := sess.Summarize(ctx, "Demo", "clean_thm")
+		if err != nil || len(rows) != 1 || rows[0].Name != "clean_thm" || sess.cmd != first {
+			t.Fatalf("warm summary = %v, %v", rows, err)
+		}
+	}
+	// A missing declaration must not break the session.
+	if _, err := sess.Inspect(ctx, "Demo", "nonexistent_decl"); err == nil {
+		t.Fatal("Session.Inspect accepted missing declaration")
+	}
+
+	// Rebuild Demo.lean with a new theorem and confirm the existing Session sees it.
+	updated := proj.Files["Demo.lean"] + "\ntheorem added_thm : 2 + 2 = 4 := by rfl\n"
+	if err := os.WriteFile(filepath.Join(dir, "Demo.lean"), []byte(updated), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lake.Build(ctx, tc, dir, lake.BuildOptions{WarningsAsErrors: true, QuietStderr: true}, "Demo"); err != nil {
+		t.Fatalf("rebuild Demo: %v", err)
+	}
+
+	t1 := time.Now()
+	addedRows, err := sess.Inspect(ctx, "Demo", "added_thm")
+	d2 := time.Since(t1)
+	if err != nil {
+		t.Fatalf("Session.Inspect after rebuild: %v", err)
+	}
+	if sess.cmd == first {
+		t.Fatal("reused worker after rebuild")
+	}
+	if len(addedRows) != 1 || addedRows[0].Kind != "theorem" {
+		t.Fatalf("unexpected added_thm inspection: %+v", addedRows)
+	}
+	rebuilt := sess.cmd
+	if _, err := sess.Summarize(ctx, "Init", "True.intro"); err != nil {
+		t.Fatalf("switch module: %v", err)
+	}
+	if sess.cmd == rebuilt {
+		t.Fatal("reused worker across modules")
+	}
+	t.Logf("Session.Inspect timings: call1=%v call2=%v (QueryHash=%x)", d1, d2, QueryHash())
 }
