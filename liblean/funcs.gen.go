@@ -8,6 +8,7 @@ import (
 
 // Generated function pointer variables.
 var (
+	fnAllocMemory                     func(uint) uintptr
 	fnAllocObject                     func(uint) Object
 	fnAllocSmallObjectCore            func(uint32) Object
 	fnApply1                          func(Object, Object) Object
@@ -56,6 +57,7 @@ var (
 	fnDbgSleep                        func(uint32, Object) Object
 	fnDbgTrace                        func(Object, Object) Object
 	fnDbgTraceIfShared                func(Object, Object) Object
+	fnDealloc                         func(unsafe.Pointer, uint)
 	fnDecRefCold                      func(Object)
 	fnDecodeIoError                   func(int32, Object) Object
 	fnDecodeUvError                   func(int32, Object) Object
@@ -101,6 +103,7 @@ var (
 	fnIntBigNeg                       func(Object) Object
 	fnIntBigNonneg                    func(Object) bool
 	fnIntBigSub                       func(Object, Object) Object
+	fnIntTrailingZeros                func(Object) Object
 	fnInternalPanic                   func(*byte)
 	fnInternalPanicOutOfMemory        func()
 	fnInternalPanicOverflow           func()
@@ -151,23 +154,26 @@ var (
 	fnNatBigDiv                       func(Object, Object) Object
 	fnNatBigDivExact                  func(Object, Object) Object
 	fnNatBigEq                        func(Object, Object) bool
+	fnNatBigHash                      func(Object) uint64
 	fnNatBigLand                      func(Object, Object) Object
 	fnNatBigLe                        func(Object, Object) bool
 	fnNatBigLor                       func(Object, Object) Object
 	fnNatBigLt                        func(Object, Object) bool
 	fnNatBigMod                       func(Object, Object) Object
 	fnNatBigMul                       func(Object, Object) Object
+	fnNatBigShiftl                    func(Object, Object) Object
 	fnNatBigShiftr                    func(Object, Object) Object
 	fnNatBigSub                       func(Object, Object) Object
 	fnNatBigSucc                      func(Object) Object
 	fnNatBigXor                       func(Object, Object) Object
+	fnNatExtendedGcd                  func(Object, Object) Object
 	fnNatGcd                          func(Object, Object) Object
 	fnNatLog2                         func(Object) Object
 	fnNatOverflowMul                  func(uint, uint) Object
 	fnNatPow                          func(Object, Object) Object
 	fnNatPowmod                       func(Object, Object, Object) Object
-	fnNatShiftl                       func(Object, Object) Object
 	fnNatSizeInBytes                  func(Object) uint
+	fnNatTrailingZeros                func(Object) Object
 	fnNotifyAssert                    func(*byte, int32, *byte)
 	fnObjectByteSize                  func(Object) uint
 	fnObjectDataByteSize              func(Object) uint
@@ -177,7 +183,6 @@ var (
 	fnSarrayEqCold                    func(Object, Object) bool
 	fnSetExitOnPanic                  func(bool)
 	fnSetPanicMessages                func(bool)
-	fnSliceDecLt                      func(Object, Object) uint8
 	fnSliceHash                       func(Object) uint64
 	fnStMkRef                         func(Object) Object
 	fnStRefGet                        func(Object) Object
@@ -190,6 +195,8 @@ var (
 	fnStringHash                      func(Object) uint64
 	fnStringLt                        func(Object, Object) bool
 	fnStringMemcmp                    func(Object, Object, Object, Object, Object) uint8
+	fnStringMemcmpCompare             func(Object, Object, Object, Object, Object) uint8
+	fnStringMemcmpLt                  func(Object, Object, Object, Object, Object) uint8
 	fnStringMk                        func(Object) Object
 	fnStringOfUsize                   func(uint) Object
 	fnStringPushCold                  func(Object, uint32) Object
@@ -212,10 +219,20 @@ var (
 	fnUint8OfBigNat                   func(Object) uint8
 	fnUsizeOfBigNat                   func(Object) uint
 	fnUtf8NStrlen                     func(*byte, uint) uint
-	fnUtf8Strlen                      func(*byte) uint
 	fnMiFree                          func(unsafe.Pointer)
 	fnMiMalloc                        func(uint) uintptr
 )
+
+// AllocMemory wraps lean_alloc_memory.
+// The error reports an unavailable library or symbol.
+func AllocMemory(sz uint) (uintptr, error) {
+	if err := checkLibSym("lean_alloc_memory"); err != nil {
+		var zero uintptr
+		return zero, err
+	}
+	_result := fnAllocMemory(sz)
+	return _result, nil
+}
 
 // AllocObject wraps lean_alloc_object.
 // The error reports an unavailable library or symbol.
@@ -793,6 +810,16 @@ func DbgTraceIfShared(s Object, a Object) (Object, error) {
 	return _result, nil
 }
 
+// Dealloc wraps lean_dealloc.
+// The error reports an unavailable library or symbol.
+func Dealloc(o unsafe.Pointer, sz uint) error {
+	if err := checkLibSym("lean_dealloc"); err != nil {
+		return err
+	}
+	fnDealloc(o, sz)
+	return nil
+}
+
 // DecRefCold wraps lean_dec_ref_cold.
 // The error reports an unavailable library or symbol.
 func DecRefCold(o Object) error {
@@ -1308,6 +1335,19 @@ func IntBigSub(a1 Object, a2 Object) (Object, error) {
 		return zero, err
 	}
 	_result := fnIntBigSub(a1, a2)
+	return _result, nil
+}
+
+// IntTrailingZeros borrows a and returns an object the caller owns.
+//
+// Wraps lean_int_trailing_zeros.
+// The error reports an unavailable library or symbol.
+func IntTrailingZeros(a Object) (Object, error) {
+	if err := checkLibSym("lean_int_trailing_zeros"); err != nil {
+		var zero Object
+		return zero, err
+	}
+	_result := fnIntTrailingZeros(a)
 	return _result, nil
 }
 
@@ -1925,6 +1965,19 @@ func NatBigEq(a1 Object, a2 Object) (bool, error) {
 	return _result, nil
 }
 
+// NatBigHash borrows a.
+//
+// Wraps lean_nat_big_hash.
+// The error reports an unavailable library or symbol.
+func NatBigHash(a Object) (uint64, error) {
+	if err := checkLibSym("lean_nat_big_hash"); err != nil {
+		var zero uint64
+		return zero, err
+	}
+	_result := fnNatBigHash(a)
+	return _result, nil
+}
+
 // NatBigLand wraps lean_nat_big_land.
 // The error reports an unavailable library or symbol.
 func NatBigLand(a1 Object, a2 Object) (Object, error) {
@@ -1991,6 +2044,19 @@ func NatBigMul(a1 Object, a2 Object) (Object, error) {
 	return _result, nil
 }
 
+// NatBigShiftl borrows a1 and a2 and returns an object the caller owns.
+//
+// Wraps lean_nat_big_shiftl.
+// The error reports an unavailable library or symbol.
+func NatBigShiftl(a1 Object, a2 Object) (Object, error) {
+	if err := checkLibSym("lean_nat_big_shiftl"); err != nil {
+		var zero Object
+		return zero, err
+	}
+	_result := fnNatBigShiftl(a1, a2)
+	return _result, nil
+}
+
 // NatBigShiftr borrows a1 and a2 and returns an object the caller owns.
 //
 // Wraps lean_nat_big_shiftr.
@@ -2034,6 +2100,19 @@ func NatBigXor(a1 Object, a2 Object) (Object, error) {
 		return zero, err
 	}
 	_result := fnNatBigXor(a1, a2)
+	return _result, nil
+}
+
+// NatExtendedGcd borrows a1 and a2 and returns an object the caller owns.
+//
+// Wraps lean_nat_extended_gcd.
+// The error reports an unavailable library or symbol.
+func NatExtendedGcd(a1 Object, a2 Object) (Object, error) {
+	if err := checkLibSym("lean_nat_extended_gcd"); err != nil {
+		var zero Object
+		return zero, err
+	}
+	_result := fnNatExtendedGcd(a1, a2)
 	return _result, nil
 }
 
@@ -2100,19 +2179,6 @@ func NatPowmod(b Object, e Object, m Object) (Object, error) {
 	return _result, nil
 }
 
-// NatShiftl borrows a1 and a2 and returns an object the caller owns.
-//
-// Wraps lean_nat_shiftl.
-// The error reports an unavailable library or symbol.
-func NatShiftl(a1 Object, a2 Object) (Object, error) {
-	if err := checkLibSym("lean_nat_shiftl"); err != nil {
-		var zero Object
-		return zero, err
-	}
-	_result := fnNatShiftl(a1, a2)
-	return _result, nil
-}
-
 // NatSizeInBytes borrows a.
 //
 // Wraps lean_nat_size_in_bytes.
@@ -2123,6 +2189,19 @@ func NatSizeInBytes(a Object) (uint, error) {
 		return zero, err
 	}
 	_result := fnNatSizeInBytes(a)
+	return _result, nil
+}
+
+// NatTrailingZeros borrows a and returns an object the caller owns.
+//
+// Wraps lean_nat_trailing_zeros.
+// The error reports an unavailable library or symbol.
+func NatTrailingZeros(a Object) (Object, error) {
+	if err := checkLibSym("lean_nat_trailing_zeros"); err != nil {
+		var zero Object
+		return zero, err
+	}
+	_result := fnNatTrailingZeros(a)
 	return _result, nil
 }
 
@@ -2223,19 +2302,6 @@ func SetPanicMessages(flag bool) error {
 	}
 	fnSetPanicMessages(flag)
 	return nil
-}
-
-// SliceDecLt borrows s1 and s2.
-//
-// Wraps lean_slice_dec_lt.
-// The error reports an unavailable library or symbol.
-func SliceDecLt(s1 Object, s2 Object) (uint8, error) {
-	if err := checkLibSym("lean_slice_dec_lt"); err != nil {
-		var zero uint8
-		return zero, err
-	}
-	_result := fnSliceDecLt(s1, s2)
-	return _result, nil
 }
 
 // SliceHash borrows arg0.
@@ -2391,6 +2457,32 @@ func StringMemcmp(s1 Object, s2 Object, lstart Object, rstart Object, len_ Objec
 		return zero, err
 	}
 	_result := fnStringMemcmp(s1, s2, lstart, rstart, len_)
+	return _result, nil
+}
+
+// StringMemcmpCompare borrows s1, s2, lstart, rstart and len.
+//
+// Wraps lean_string_memcmp_compare.
+// The error reports an unavailable library or symbol.
+func StringMemcmpCompare(s1 Object, s2 Object, lstart Object, rstart Object, len_ Object) (uint8, error) {
+	if err := checkLibSym("lean_string_memcmp_compare"); err != nil {
+		var zero uint8
+		return zero, err
+	}
+	_result := fnStringMemcmpCompare(s1, s2, lstart, rstart, len_)
+	return _result, nil
+}
+
+// StringMemcmpLt borrows s1, s2, lstart, rstart and len.
+//
+// Wraps lean_string_memcmp_lt.
+// The error reports an unavailable library or symbol.
+func StringMemcmpLt(s1 Object, s2 Object, lstart Object, rstart Object, len_ Object) (uint8, error) {
+	if err := checkLibSym("lean_string_memcmp_lt"); err != nil {
+		var zero uint8
+		return zero, err
+	}
+	_result := fnStringMemcmpLt(s1, s2, lstart, rstart, len_)
 	return _result, nil
 }
 
@@ -2671,17 +2763,6 @@ func Utf8NStrlen(str *byte, n uint) (uint, error) {
 		return zero, err
 	}
 	_result := fnUtf8NStrlen(str, n)
-	return _result, nil
-}
-
-// Utf8Strlen wraps lean_utf8_strlen.
-// The error reports an unavailable library or symbol.
-func Utf8Strlen(str *byte) (uint, error) {
-	if err := checkLibSym("lean_utf8_strlen"); err != nil {
-		var zero uint
-		return zero, err
-	}
-	_result := fnUtf8Strlen(str)
 	return _result, nil
 }
 

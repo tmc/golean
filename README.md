@@ -10,6 +10,8 @@ Go libraries and tools for working with [Lean 4](https://lean-lang.org).
 | Check unsaved Lean source with the language server | [editor](editor) |
 | Call compiled Lean functions from Go without cgo | [lean](doc.go), [liblean](liblean) |
 
+See [experimental vet tools](exp/README.md) for source previews, compiled axiom checks and Go bridge checks.
+
 **Experimental.** Use trusted projects and toolchains. Lake can run project
 code and environment queries run module initializers. The caller decides
 which statements and axioms to accept. Go semantics, translation and proof
@@ -18,7 +20,7 @@ policy belong to the projects using these packages.
 ## Inspect a project
 
 Use Go 1.25 or later and elan. Install the release in the project's
-`lean-toolchain` first. For the example below use Lean 4.36.0. From this
+`lean-toolchain` first. For the example below use Lean 4.37.1. From this
 module root, with GOBIN (by default GOPATH/bin) on PATH, run
 
 ```sh
@@ -49,7 +51,10 @@ Each declaration returned by `Lookup`, `Summarize`, or `Inspect` includes
 query script hash and project-local build digest. The defining module
 can differ from the root. The digest covers relative paths and contents
 of .olean files, private and server data, .ir files and Lake configuration.
-It excludes external packages outside the project, linked directories and
+Each query hashes built files before and after inspection, including those
+in .lake/packages. Batch names in one Summarize call to pay that cost
+once per batch. Reusing a session alone still hashes each request.
+The digest excludes external packages outside the project, linked directories and
 native plugins. Rebuild before querying and avoid concurrent writes.
 Inspection alone establishes neither kernel replay nor axiom acceptance.
 
@@ -124,7 +129,7 @@ Choose the check that matches the task.
 - Generated bindings and the native doctor probe check the runtime
   digest before loading code into the Go process.
 
-The checked-in native bindings target **4.36.0**. Each process uses one
+The checked-in native bindings target **4.37.1** on macOS arm64. Each process uses one
 matching runtime. Selecting another toolchain changes the subprocess
 environment. It cannot retarget native code already linked into a Go binary.
 For native use on another release, regenerate in a separate checkout and
@@ -200,7 +205,7 @@ use qualified, trusted programs. A worker does not sandbox imports.
 
 ## Linux checks
 
-Lean v4.36.0 has Linux arm64 and amd64 profiles. The arm64 example
+Linux requires separate regeneration. Lean v4.36.0 has Linux arm64 and amd64 profiles. The arm64 example
 has run in a Linux VM. Linux amd64 is experimental and unqualified
 pending an end-to-end run on amd64 hardware. The profile checks the main libleanshared file.
 It assumes a trusted toolchain installation and project.

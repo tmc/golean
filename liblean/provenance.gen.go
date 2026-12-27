@@ -4,8 +4,8 @@ package liblean
 
 // Upstream header provenance pinned by cmd/gen-lean.
 const (
-	HeaderRelease = "v4.36.0"
-	HeaderCommit  = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
-	HeaderSHA256  = "dbccdab3a0036f41494f22762adce633875e34cf8f6f7cfa2186175b0e964aa4"
+	HeaderRelease = "v4.37.1"
+	HeaderCommit  = "6be762c4573d467cf3159beda61a8e74cc269a36"
+	HeaderSHA256  = "f996ee1ef856c03e969ecf9563c4012c565e322df61f3636d3e58bdb1ae18cd5"
 	LegacyCounter = false
 )

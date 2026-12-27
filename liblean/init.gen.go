@@ -404,6 +404,7 @@ func checkLibSym(symbol string) error {
 
 // registerFuncs binds all function pointers to their library symbols.
 func registerFuncs() {
+	register(&fnAllocMemory, "lean_alloc_memory")
 	register(&fnAllocObject, "lean_alloc_object")
 	register(&fnAllocSmallObjectCore, "lean_alloc_small_object_core")
 	register(&fnApply1, "lean_apply_1")
@@ -452,6 +453,7 @@ func registerFuncs() {
 	register(&fnDbgSleep, "lean_dbg_sleep")
 	register(&fnDbgTrace, "lean_dbg_trace")
 	register(&fnDbgTraceIfShared, "lean_dbg_trace_if_shared")
+	register(&fnDealloc, "lean_dealloc")
 	register(&fnDecRefCold, "lean_dec_ref_cold")
 	register(&fnDecodeIoError, "lean_decode_io_error")
 	register(&fnDecodeUvError, "lean_decode_uv_error")
@@ -497,6 +499,7 @@ func registerFuncs() {
 	register(&fnIntBigNeg, "lean_int_big_neg")
 	register(&fnIntBigNonneg, "lean_int_big_nonneg")
 	register(&fnIntBigSub, "lean_int_big_sub")
+	register(&fnIntTrailingZeros, "lean_int_trailing_zeros")
 	register(&fnInternalPanic, "lean_internal_panic")
 	register(&fnInternalPanicOutOfMemory, "lean_internal_panic_out_of_memory")
 	register(&fnInternalPanicOverflow, "lean_internal_panic_overflow")
@@ -547,23 +550,26 @@ func registerFuncs() {
 	register(&fnNatBigDiv, "lean_nat_big_div")
 	register(&fnNatBigDivExact, "lean_nat_big_div_exact")
 	register(&fnNatBigEq, "lean_nat_big_eq")
+	register(&fnNatBigHash, "lean_nat_big_hash")
 	register(&fnNatBigLand, "lean_nat_big_land")
 	register(&fnNatBigLe, "lean_nat_big_le")
 	register(&fnNatBigLor, "lean_nat_big_lor")
 	register(&fnNatBigLt, "lean_nat_big_lt")
 	register(&fnNatBigMod, "lean_nat_big_mod")
 	register(&fnNatBigMul, "lean_nat_big_mul")
+	register(&fnNatBigShiftl, "lean_nat_big_shiftl")
 	register(&fnNatBigShiftr, "lean_nat_big_shiftr")
 	register(&fnNatBigSub, "lean_nat_big_sub")
 	register(&fnNatBigSucc, "lean_nat_big_succ")
 	register(&fnNatBigXor, "lean_nat_big_xor")
+	register(&fnNatExtendedGcd, "lean_nat_extended_gcd")
 	register(&fnNatGcd, "lean_nat_gcd")
 	register(&fnNatLog2, "lean_nat_log2")
 	register(&fnNatOverflowMul, "lean_nat_overflow_mul")
 	register(&fnNatPow, "lean_nat_pow")
 	register(&fnNatPowmod, "lean_nat_powmod")
-	register(&fnNatShiftl, "lean_nat_shiftl")
 	register(&fnNatSizeInBytes, "lean_nat_size_in_bytes")
+	register(&fnNatTrailingZeros, "lean_nat_trailing_zeros")
 	register(&fnNotifyAssert, "lean_notify_assert")
 	register(&fnObjectByteSize, "lean_object_byte_size")
 	register(&fnObjectDataByteSize, "lean_object_data_byte_size")
@@ -573,7 +579,6 @@ func registerFuncs() {
 	register(&fnSarrayEqCold, "lean_sarray_eq_cold")
 	register(&fnSetExitOnPanic, "lean_set_exit_on_panic")
 	register(&fnSetPanicMessages, "lean_set_panic_messages")
-	register(&fnSliceDecLt, "lean_slice_dec_lt")
 	register(&fnSliceHash, "lean_slice_hash")
 	register(&fnStMkRef, "lean_st_mk_ref")
 	register(&fnStRefGet, "lean_st_ref_get")
@@ -586,6 +591,8 @@ func registerFuncs() {
 	register(&fnStringHash, "lean_string_hash")
 	register(&fnStringLt, "lean_string_lt")
 	register(&fnStringMemcmp, "lean_string_memcmp")
+	register(&fnStringMemcmpCompare, "lean_string_memcmp_compare")
+	register(&fnStringMemcmpLt, "lean_string_memcmp_lt")
 	register(&fnStringMk, "lean_string_mk")
 	register(&fnStringOfUsize, "lean_string_of_usize")
 	register(&fnStringPushCold, "lean_string_push_cold")
@@ -608,13 +615,13 @@ func registerFuncs() {
 	register(&fnUint8OfBigNat, "lean_uint8_of_big_nat")
 	register(&fnUsizeOfBigNat, "lean_usize_of_big_nat")
 	register(&fnUtf8NStrlen, "lean_utf8_n_strlen")
-	register(&fnUtf8Strlen, "lean_utf8_strlen")
 	register(&fnMiFree, "mi_free")
 	register(&fnMiMalloc, "mi_malloc")
 }
 
 // clearFuncs unbinds all function pointers.
 func clearFuncs() {
+	fnAllocMemory = nil
 	fnAllocObject = nil
 	fnAllocSmallObjectCore = nil
 	fnApply1 = nil
@@ -663,6 +670,7 @@ func clearFuncs() {
 	fnDbgSleep = nil
 	fnDbgTrace = nil
 	fnDbgTraceIfShared = nil
+	fnDealloc = nil
 	fnDecRefCold = nil
 	fnDecodeIoError = nil
 	fnDecodeUvError = nil
@@ -708,6 +716,7 @@ func clearFuncs() {
 	fnIntBigNeg = nil
 	fnIntBigNonneg = nil
 	fnIntBigSub = nil
+	fnIntTrailingZeros = nil
 	fnInternalPanic = nil
 	fnInternalPanicOutOfMemory = nil
 	fnInternalPanicOverflow = nil
@@ -758,23 +767,26 @@ func clearFuncs() {
 	fnNatBigDiv = nil
 	fnNatBigDivExact = nil
 	fnNatBigEq = nil
+	fnNatBigHash = nil
 	fnNatBigLand = nil
 	fnNatBigLe = nil
 	fnNatBigLor = nil
 	fnNatBigLt = nil
 	fnNatBigMod = nil
 	fnNatBigMul = nil
+	fnNatBigShiftl = nil
 	fnNatBigShiftr = nil
 	fnNatBigSub = nil
 	fnNatBigSucc = nil
 	fnNatBigXor = nil
+	fnNatExtendedGcd = nil
 	fnNatGcd = nil
 	fnNatLog2 = nil
 	fnNatOverflowMul = nil
 	fnNatPow = nil
 	fnNatPowmod = nil
-	fnNatShiftl = nil
 	fnNatSizeInBytes = nil
+	fnNatTrailingZeros = nil
 	fnNotifyAssert = nil
 	fnObjectByteSize = nil
 	fnObjectDataByteSize = nil
@@ -784,7 +796,6 @@ func clearFuncs() {
 	fnSarrayEqCold = nil
 	fnSetExitOnPanic = nil
 	fnSetPanicMessages = nil
-	fnSliceDecLt = nil
 	fnSliceHash = nil
 	fnStMkRef = nil
 	fnStRefGet = nil
@@ -797,6 +808,8 @@ func clearFuncs() {
 	fnStringHash = nil
 	fnStringLt = nil
 	fnStringMemcmp = nil
+	fnStringMemcmpCompare = nil
+	fnStringMemcmpLt = nil
 	fnStringMk = nil
 	fnStringOfUsize = nil
 	fnStringPushCold = nil
@@ -819,7 +832,6 @@ func clearFuncs() {
 	fnUint8OfBigNat = nil
 	fnUsizeOfBigNat = nil
 	fnUtf8NStrlen = nil
-	fnUtf8Strlen = nil
 	fnMiFree = nil
 	fnMiMalloc = nil
 }

@@ -1,11 +1,11 @@
 {
-  "release": "v4.36.0",
-  "revision": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9",
+  "release": "v4.37.1",
+  "revision": "6be762c4573d467cf3159beda61a8e74cc269a36",
   "headers_sha256": {
     "lean/config.h": "e1abf0687bccdf7496ec031aa6a958aff29c8e7141ff32b62e90934fbe929873",
-    "lean/lean.h": "dbccdab3a0036f41494f22762adce633875e34cf8f6f7cfa2186175b0e964aa4",
+    "lean/lean.h": "f996ee1ef856c03e969ecf9563c4012c565e322df61f3636d3e58bdb1ae18cd5",
     "lean/mimalloc.h": "ad053de727da9c2e33937f6793305e4027b1a414c9a5ada75c609ccfbd28f3e1",
-    "lean/version.h": "df2449949276ba1c889e042a5277216bb8e79388a4c51e179d1f9a693023fc16"
+    "lean/version.h": "1dc70263a686d38ebb34f76a7f5f92855cf0239009c7130b5644ab6fccfd4fb4"
   },
   "bound": [
     "mi_malloc",
@@ -23,6 +23,8 @@
     "lean_internal_panic_overflow",
     "lean_inc_heartbeat",
     "lean_alloc_small_object_core",
+    "lean_dealloc",
+    "lean_alloc_memory",
     "lean_alloc_object",
     "lean_free_object",
     "lean_object_byte_size",
@@ -69,7 +71,6 @@
     "lean_float_array_mk",
     "lean_float_array_data",
     "lean_float_array_push",
-    "lean_utf8_strlen",
     "lean_utf8_n_strlen",
     "lean_mk_string_unchecked",
     "lean_mk_string_from_bytes",
@@ -94,8 +95,9 @@
     "lean_string_hash",
     "lean_string_of_usize",
     "lean_string_memcmp",
+    "lean_string_memcmp_lt",
+    "lean_string_memcmp_compare",
     "lean_slice_hash",
-    "lean_slice_dec_lt",
     "lean_thunk_get_core",
     "lean_init_task_manager",
     "lean_init_task_manager_using",
@@ -126,13 +128,16 @@
     "lean_cstr_to_nat",
     "lean_big_usize_to_nat",
     "lean_big_uint64_to_nat",
-    "lean_nat_shiftl",
+    "lean_nat_big_shiftl",
     "lean_nat_big_shiftr",
     "lean_nat_pow",
     "lean_nat_powmod",
     "lean_nat_gcd",
+    "lean_nat_extended_gcd",
     "lean_nat_log2",
+    "lean_nat_trailing_zeros",
     "lean_nat_size_in_bytes",
+    "lean_nat_big_hash",
     "lean_int_big_neg",
     "lean_int_big_add",
     "lean_int_big_sub",
@@ -142,6 +147,7 @@
     "lean_int_big_mod",
     "lean_int_big_ediv",
     "lean_int_big_emod",
+    "lean_int_trailing_zeros",
     "lean_int_big_eq",
     "lean_int_big_le",
     "lean_int_big_lt",
@@ -222,7 +228,6 @@
     "lean_obj_once_cold": "takes a lean_once_cell_t and a C initializer function pointer",
     "lean_register_external_class": "takes C function pointers for finalize and foreach",
     "lean_run_main": "takes a C main function pointer",
-    "lean_string_data": "declared in lean.h but not exported by libleanshared",
     "lean_uint16_once_cold": "takes a lean_once_cell_t and a C initializer function pointer",
     "lean_uint32_once_cold": "takes a lean_once_cell_t and a C initializer function pointer",
     "lean_uint64_once_cold": "takes a lean_once_cell_t and a C initializer function pointer",
@@ -658,6 +663,68 @@
         {
           "Name": "sz",
           "Type": "unsigned int",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_dealloc",
+      "ReturnType": "void",
+      "Params": [
+        {
+          "Name": "o",
+          "Type": "void *",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "sz",
+          "Type": "size_t",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_alloc_memory",
+      "ReturnType": "void *",
+      "Params": [
+        {
+          "Name": "sz",
+          "Type": "size_t",
           "Doc": "",
           "Array": false
         }
@@ -2886,34 +2953,6 @@
       "File": "lean.h"
     },
     {
-      "Name": "lean_utf8_strlen",
-      "ReturnType": "size_t",
-      "Params": [
-        {
-          "Name": "str",
-          "Type": "const char *",
-          "Doc": "",
-          "Array": false
-        }
-      ],
-      "Doc": {
-        "Brief": "",
-        "Detail": "",
-        "Params": null,
-        "ParamDirs": null,
-        "ReturnCodes": null,
-        "RetVals": null,
-        "SeeAlso": null,
-        "Notes": null,
-        "Deprecated": "",
-        "Group": ""
-      },
-      "Deprecated": false,
-      "DeprecatedSince": "",
-      "DeprecatedReplacement": "",
-      "File": "lean.h"
-    },
-    {
       "Name": "lean_utf8_n_strlen",
       "ReturnType": "size_t",
       "Params": [
@@ -3253,34 +3292,6 @@
       "Params": [
         {
           "Name": "cs",
-          "Type": "lean_obj_arg",
-          "Doc": "",
-          "Array": false
-        }
-      ],
-      "Doc": {
-        "Brief": "",
-        "Detail": "",
-        "Params": null,
-        "ParamDirs": null,
-        "ReturnCodes": null,
-        "RetVals": null,
-        "SeeAlso": null,
-        "Notes": null,
-        "Deprecated": "",
-        "Group": ""
-      },
-      "Deprecated": false,
-      "DeprecatedSince": "",
-      "DeprecatedReplacement": "",
-      "File": "lean.h"
-    },
-    {
-      "Name": "lean_string_data",
-      "ReturnType": "lean_obj_res",
-      "Params": [
-        {
-          "Name": "s",
           "Type": "lean_obj_arg",
           "Doc": "",
           "Array": false
@@ -3776,11 +3787,35 @@
       "File": "lean.h"
     },
     {
-      "Name": "lean_slice_hash",
-      "ReturnType": "uint64_t",
+      "Name": "lean_string_memcmp_lt",
+      "ReturnType": "uint8_t",
       "Params": [
         {
-          "Name": "",
+          "Name": "s1",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "s2",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "lstart",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "rstart",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "len",
           "Type": "b_lean_obj_arg",
           "Doc": "",
           "Array": false
@@ -3804,7 +3839,7 @@
       "File": "lean.h"
     },
     {
-      "Name": "lean_slice_dec_lt",
+      "Name": "lean_string_memcmp_compare",
       "ReturnType": "uint8_t",
       "Params": [
         {
@@ -3815,6 +3850,52 @@
         },
         {
           "Name": "s2",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "lstart",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "rstart",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "len",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_slice_hash",
+      "ReturnType": "uint64_t",
+      "Params": [
+        {
+          "Name": "",
           "Type": "b_lean_obj_arg",
           "Doc": "",
           "Array": false
@@ -4795,7 +4876,7 @@
       "File": "lean.h"
     },
     {
-      "Name": "lean_nat_shiftl",
+      "Name": "lean_nat_big_shiftl",
       "ReturnType": "lean_obj_res",
       "Params": [
         {
@@ -4971,7 +5052,69 @@
       "File": "lean.h"
     },
     {
+      "Name": "lean_nat_extended_gcd",
+      "ReturnType": "lean_obj_res",
+      "Params": [
+        {
+          "Name": "a1",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        },
+        {
+          "Name": "a2",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
       "Name": "lean_nat_log2",
+      "ReturnType": "lean_obj_res",
+      "Params": [
+        {
+          "Name": "a",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_nat_trailing_zeros",
       "ReturnType": "lean_obj_res",
       "Params": [
         {
@@ -5001,6 +5144,34 @@
     {
       "Name": "lean_nat_size_in_bytes",
       "ReturnType": "size_t",
+      "Params": [
+        {
+          "Name": "a",
+          "Type": "b_lean_obj_arg",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_nat_big_hash",
+      "ReturnType": "uint64_t",
       "Params": [
         {
           "Name": "a",
@@ -5305,6 +5476,34 @@
         {
           "Name": "a2",
           "Type": "lean_object *",
+          "Doc": "",
+          "Array": false
+        }
+      ],
+      "Doc": {
+        "Brief": "",
+        "Detail": "",
+        "Params": null,
+        "ParamDirs": null,
+        "ReturnCodes": null,
+        "RetVals": null,
+        "SeeAlso": null,
+        "Notes": null,
+        "Deprecated": "",
+        "Group": ""
+      },
+      "Deprecated": false,
+      "DeprecatedSince": "",
+      "DeprecatedReplacement": "",
+      "File": "lean.h"
+    },
+    {
+      "Name": "lean_int_trailing_zeros",
+      "ReturnType": "lean_obj_res",
+      "Params": [
+        {
+          "Name": "a",
+          "Type": "b_lean_obj_arg",
           "Doc": "",
           "Array": false
         }
@@ -8355,6 +8554,7 @@
       "lean_nat_div",
       "lean_nat_div_exact",
       "lean_nat_eq",
+      "lean_nat_hash",
       "lean_nat_land",
       "lean_nat_le",
       "lean_nat_lor",
@@ -8364,6 +8564,7 @@
       "lean_nat_mul",
       "lean_nat_ne",
       "lean_nat_pred",
+      "lean_nat_shiftl",
       "lean_nat_shiftr",
       "lean_nat_sub",
       "lean_nat_succ",
@@ -8424,6 +8625,7 @@
       "lean_task_bind",
       "lean_task_get_own",
       "lean_task_map",
+      "lean_task_prio_of_nat",
       "lean_task_spawn",
       "lean_thunk_get",
       "lean_thunk_get_own",
@@ -8472,6 +8674,7 @@
       "lean_uint32_land",
       "lean_uint32_log2",
       "lean_uint32_lor",
+      "lean_uint32_mix_hash",
       "lean_uint32_mod",
       "lean_uint32_mul",
       "lean_uint32_neg",
@@ -8797,6 +9000,7 @@
       "lean_nat_dec_lt",
       "lean_nat_div",
       "lean_nat_eq",
+      "lean_nat_hash",
       "lean_nat_land",
       "lean_nat_le",
       "lean_nat_lor",
@@ -8812,6 +9016,7 @@
       "lean_nat_to_int",
       "lean_strict_and",
       "lean_strict_or",
+      "lean_task_prio_of_nat",
       "lean_uint16_add",
       "lean_uint16_complement",
       "lean_uint16_dec_eq",
@@ -8846,6 +9051,7 @@
       "lean_uint32_land",
       "lean_uint32_log2",
       "lean_uint32_lor",
+      "lean_uint32_mix_hash",
       "lean_uint32_mod",
       "lean_uint32_mul",
       "lean_uint32_neg",
@@ -8948,6 +9154,7 @@
       "lean_obj_once": "parameter of type lean_object *(*)(void)",
       "lean_uint16_once": "parameter of type uint16_t (*)(void)",
       "lean_uint32_once": "parameter of type uint32_t (*)(void)",
+      "lean_uint64_mul_mod": "unsupported C type \"unsigned __int128\"",
       "lean_uint64_once": "parameter of type uint64_t (*)(void)",
       "lean_uint8_once": "parameter of type uint8_t (*)(void)",
       "lean_usize_once": "parameter of type size_t (*)(void)"

@@ -441,7 +441,11 @@ func IsExclusive(o Object) bool {
 
 // IsExclusiveObj is a Go translation of the lean.h inline function lean_is_exclusive_obj.
 func IsExclusiveObj(o Object) uint8 {
-	return ixBool[uint8](IsExclusive(o))
+	if IsScalar(o) != 0 {
+		return uint8(1)
+	} else {
+		return ixBool[uint8](IsExclusive(o))
+	}
 }
 
 // IsShared is a Go translation of the lean.h inline function lean_is_shared.
@@ -2037,6 +2041,16 @@ func ixThunkGetOwn(t Object) Object {
 	return r
 }
 
+// TaskPrioOfNat is a Go translation of the lean.h inline function lean_task_prio_of_nat.
+// It consumes prio.
+func TaskPrioOfNat(prio Object) uint32 {
+	if (ixBool[int64](((int32(IsScalar(prio)) != 0) && (Unbox(prio) < uint64(4294967295))))) != 0 {
+		return uint32(Unbox(prio))
+	}
+	Dec(prio)
+	return uint32(4294967294)
+}
+
 // TaskSpawn is a Go translation of the lean.h inline function lean_task_spawn.
 // It consumes c and prio and returns an object the caller owns.
 // It returns an error if libleanshared cannot be loaded.
@@ -2051,7 +2065,7 @@ func TaskSpawn(c Object, prio Object) (Object, error) {
 var ixSymsTaskSpawn = []string{"lean_task_spawn_core"}
 
 func ixTaskSpawn(c Object, prio Object) Object {
-	return fnTaskSpawnCore(c, uint32(Unbox(prio)), false)
+	return fnTaskSpawnCore(c, TaskPrioOfNat(prio), false)
 }
 
 // TaskBind is a Go translation of the lean.h inline function lean_task_bind.
@@ -2068,7 +2082,7 @@ func TaskBind(x Object, f Object, prio Object, sync uint8) (Object, error) {
 var ixSymsTaskBind = []string{"lean_task_bind_core"}
 
 func ixTaskBind(x Object, f Object, prio Object, sync uint8) Object {
-	return fnTaskBindCore(x, f, uint32(Unbox(prio)), (sync != 0), false)
+	return fnTaskBindCore(x, f, TaskPrioOfNat(prio), (sync != 0), false)
 }
 
 // TaskMap is a Go translation of the lean.h inline function lean_task_map.
@@ -2085,7 +2099,7 @@ func TaskMap(f Object, t Object, prio Object, sync uint8) (Object, error) {
 var ixSymsTaskMap = []string{"lean_task_map_core"}
 
 func ixTaskMap(f Object, t Object, prio Object, sync uint8) Object {
-	return fnTaskMapCore(f, t, uint32(Unbox(prio)), (sync != 0), false)
+	return fnTaskMapCore(f, t, TaskPrioOfNat(prio), (sync != 0), false)
 }
 
 // TaskGetOwn is a Go translation of the lean.h inline function lean_task_get_own.
@@ -2613,6 +2627,61 @@ func ixNatLxor(a1 Object, a2 Object) Object {
 	} else {
 		return fnNatBigXor(a1, a2)
 	}
+}
+
+// NatHash is a Go translation of the lean.h inline function lean_nat_hash.
+// It borrows a.
+// It returns an error if libleanshared cannot be loaded.
+func NatHash(a Object) (uint64, error) {
+	if err := ixReady(ixSymsNatHash); err != nil {
+		var zero uint64
+		return zero, err
+	}
+	return ixNatHash(a), nil
+}
+
+var ixSymsNatHash = []string{"lean_nat_big_hash"}
+
+func ixNatHash(a Object) uint64 {
+	if int32(IsScalar(a)) != 0 {
+		return Unbox(a)
+	}
+	return fnNatBigHash(a)
+}
+
+// NatShiftl is a Go translation of the lean.h inline function lean_nat_shiftl.
+// It borrows a1 and a2 and returns an object the caller owns.
+// It returns an error if libleanshared cannot be loaded.
+func NatShiftl(a1 Object, a2 Object) (Object, error) {
+	if err := ixReady(ixSymsNatShiftl); err != nil {
+		var zero Object
+		return zero, err
+	}
+	return ixNatShiftl(a1, a2), nil
+}
+
+var ixSymsNatShiftl = []string{"lean_nat_big_shiftl"}
+
+func ixNatShiftl(a1 Object, a2 Object) Object {
+	if (int64((IsScalar(a1)))) != 0 {
+		var s1 uint64 = Unbox(a1)
+		_ = s1
+		if s1 == uint64(0) {
+			return a1
+		}
+		if (int64((IsScalar(a2)))) != 0 {
+			var s2 uint64 = Unbox(a2)
+			_ = s2
+			if (ixBool[int64]((s2 < uint64(64)))) != 0 {
+				var r uint64 = (s1 << s2)
+				_ = r
+				if (r <= uint64(9223372036854775807)) && ((r >> s2) == s1) {
+					return Box(r)
+				}
+			}
+		}
+	}
+	return fnNatBigShiftl(a1, a2)
 }
 
 // NatShiftr is a Go translation of the lean.h inline function lean_nat_shiftr.
@@ -3534,7 +3603,7 @@ var ixSymsUint16OfNat = []string{"lean_uint16_of_big_nat"}
 func ixUint16OfNat(a Object) uint16 {
 	return uint16(func() int32 {
 		if int32(IsScalar(a)) != 0 {
-			return int32(int16((Unbox(a))))
+			return int32(uint16((Unbox(a))))
 		}
 		return int32(fnUint16OfBigNat(a))
 	}())
@@ -4006,6 +4075,16 @@ func Uint64MixHash(h uint64, k uint64) uint64 {
 	h = (h ^ k)
 	h = (h * m)
 	return h
+}
+
+// Uint32MixHash is a Go translation of the lean.h inline function lean_uint32_mix_hash.
+func Uint32MixHash(h uint32, k uint32) uint32 {
+	k = (k * uint32(3432918353))
+	k = (k ^ (k >> int32(15)))
+	k = (k * uint32(461845907))
+	h = (h ^ k)
+	h = ((h << int32(13)) | (h >> int32(19)))
+	return ((h * uint32(5)) + uint32(3864292196))
 }
 
 // Uint64ToUint8 is a Go translation of the lean.h inline function lean_uint64_to_uint8.
@@ -6388,13 +6467,13 @@ func VersionGetMajor(_unit Object) Object {
 // VersionGetMinor is a Go translation of the lean.h inline function lean_version_get_minor.
 // It consumes _unit and returns an object the caller owns.
 func VersionGetMinor(_unit Object) Object {
-	return Box(uint64(36))
+	return Box(uint64(37))
 }
 
 // VersionGetPatch is a Go translation of the lean.h inline function lean_version_get_patch.
 // It consumes _unit and returns an object the caller owns.
 func VersionGetPatch(_unit Object) Object {
-	return Box(uint64(0))
+	return Box(uint64(1))
 }
 
 // VersionGetIsRelease is a Go translation of the lean.h inline function lean_version_get_is_release.
@@ -6565,4 +6644,4 @@ var ixStr1 = []byte("\x00")
 
 var ixStr2 = []byte("arm64-apple-darwin24.6.0\x00")
 
-var ixStr3 = []byte("https://lean-lang.org/doc/reference/4.36.0/\x00")
+var ixStr3 = []byte("https://lean-lang.org/doc/reference/4.37.1/\x00")

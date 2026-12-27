@@ -224,6 +224,7 @@ uint8_t shim_lean_nat_dec_le(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean
 uint8_t shim_lean_nat_dec_lt(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_dec_lt(a0, a1); }
 lean_obj_res shim_lean_nat_div(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_div(a0, a1); }
 bool shim_lean_nat_eq(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_eq(a0, a1); }
+uint64_t shim_lean_nat_hash(b_lean_obj_arg a0) { return lean_nat_hash(a0); }
 lean_obj_res shim_lean_nat_land(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_land(a0, a1); }
 bool shim_lean_nat_le(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_le(a0, a1); }
 lean_obj_res shim_lean_nat_lor(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_lor(a0, a1); }
@@ -239,6 +240,7 @@ lean_obj_res shim_lean_nat_succ(b_lean_obj_arg a0) { return lean_nat_succ(a0); }
 lean_obj_res shim_lean_nat_to_int(lean_obj_arg a0) { return lean_nat_to_int(a0); }
 uint8_t shim_lean_strict_and(uint8_t a0, uint8_t a1) { return lean_strict_and(a0, a1); }
 uint8_t shim_lean_strict_or(uint8_t a0, uint8_t a1) { return lean_strict_or(a0, a1); }
+unsigned int shim_lean_task_prio_of_nat(lean_obj_arg a0) { return lean_task_prio_of_nat(a0); }
 uint16_t shim_lean_uint16_add(uint16_t a0, uint16_t a1) { return lean_uint16_add(a0, a1); }
 uint16_t shim_lean_uint16_complement(uint16_t a0) { return lean_uint16_complement(a0); }
 uint8_t shim_lean_uint16_dec_eq(uint16_t a0, uint16_t a1) { return lean_uint16_dec_eq(a0, a1); }
@@ -273,6 +275,7 @@ uint32_t shim_lean_uint32_div(uint32_t a0, uint32_t a1) { return lean_uint32_div
 uint32_t shim_lean_uint32_land(uint32_t a0, uint32_t a1) { return lean_uint32_land(a0, a1); }
 uint32_t shim_lean_uint32_log2(uint32_t a0) { return lean_uint32_log2(a0); }
 uint32_t shim_lean_uint32_lor(uint32_t a0, uint32_t a1) { return lean_uint32_lor(a0, a1); }
+uint32_t shim_lean_uint32_mix_hash(uint32_t a0, uint32_t a1) { return lean_uint32_mix_hash(a0, a1); }
 uint32_t shim_lean_uint32_mod(uint32_t a0, uint32_t a1) { return lean_uint32_mod(a0, a1); }
 uint32_t shim_lean_uint32_mul(uint32_t a0, uint32_t a1) { return lean_uint32_mul(a0, a1); }
 uint32_t shim_lean_uint32_neg(uint32_t a0) { return lean_uint32_neg(a0); }
@@ -3530,6 +3533,27 @@ var inlineCases = []inlineCase{
 			x.dec(c1)
 		}
 	}},
+	{"lean_nat_hash", func(t *testing.T, x *inlineShim, r *rand.Rand) {
+		var c func(Object) uint64
+		x.bind(t, &c, "shim_lean_nat_hash")
+		for range inlineRounds {
+			a0 := x.genNat(r)
+			g0, c0 := x.nat(a0), x.nat(a0)
+			want := c(c0)
+			if x.asserted() {
+				x.dec(g0)
+				x.dec(c0)
+				continue
+			}
+			got, err := NatHash(g0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, "lean_nat_hash", got, want, a0)
+			x.dec(g0)
+			x.dec(c0)
+		}
+	}},
 	{"lean_nat_land", func(t *testing.T, x *inlineShim, r *rand.Rand) {
 		var c func(Object, Object) Object
 		x.bind(t, &c, "shim_lean_nat_land")
@@ -3882,6 +3906,18 @@ var inlineCases = []inlineCase{
 				continue
 			}
 			check(t, "lean_strict_or", StrictOr(a0, a1), want, a0, a1)
+		}
+	}},
+	{"lean_task_prio_of_nat", func(t *testing.T, x *inlineShim, r *rand.Rand) {
+		var c func(Object) uint32
+		x.bind(t, &c, "shim_lean_task_prio_of_nat")
+		for range inlineRounds {
+			a0 := x.genNat(r)
+			want := c(x.nat(a0))
+			if x.asserted() {
+				continue
+			}
+			check(t, "lean_task_prio_of_nat", TaskPrioOfNat(x.nat(a0)), want, a0)
 		}
 	}},
 	{"lean_uint16_add", func(t *testing.T, x *inlineShim, r *rand.Rand) {
@@ -4327,6 +4363,19 @@ var inlineCases = []inlineCase{
 				continue
 			}
 			check(t, "lean_uint32_lor", Uint32Lor(a0, a1), want, a0, a1)
+		}
+	}},
+	{"lean_uint32_mix_hash", func(t *testing.T, x *inlineShim, r *rand.Rand) {
+		var c func(uint32, uint32) uint32
+		x.bind(t, &c, "shim_lean_uint32_mix_hash")
+		for range inlineRounds {
+			a0 := gen[uint32](r)
+			a1 := gen[uint32](r)
+			want := c(a0, a1)
+			if x.asserted() {
+				continue
+			}
+			check(t, "lean_uint32_mix_hash", Uint32MixHash(a0, a1), want, a0, a1)
 		}
 	}},
 	{"lean_uint32_mod", func(t *testing.T, x *inlineShim, r *rand.Rand) {

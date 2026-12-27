@@ -178,7 +178,7 @@ func Initialize(mods ...Module) error {
 }
 
 // Version returns the version of the loaded Lean runtime, such as
-// "4.36.0". It is valid only after Initialize.
+// "4.37.1". It is valid only after Initialize.
 func Version() (string, error) {
 	mu.Lock()
 	defer mu.Unlock()

@@ -2,7 +2,9 @@
 
 Use a trusted libgen checkout with profile support. The generator used here
 is `github.com/tmc/libgen` at `bc564686c447788c95d8daf651846f7b91ffb712`
-on `golean/versions`. Set LIBGEN to that checkout. A generator that rejects
+on `golean/versions`. The sibling libgen main at
+`75ba014728682ec18bad1464215dfbc2d9a4ceff` reproduces the same 4.37.1
+bindings on macOS arm64. Set `LIBGEN=../libgen` for that layout. A generator that rejects
 `-profile` predates this workflow. Use host Clang during generation.
 
 ## Trying a new release
@@ -70,6 +72,26 @@ The candidate directory contains generated files only. Keep the handwritten
 tests in `liblean` when actually updating the package. Run the default suite
 on the selected release after regeneration. Release approval also needs
 target-specific testing and review of the generated exclusions.
+
+## Checking the native runtime
+
+Compare the installed runtime with the library extracted from a verified
+upstream release archive before adding a platform digest. For the macOS
+arm64 migration, the [4.37.1 release](https://github.com/leanprover/lean4/releases/tag/v4.37.1)
+archive `lean-4.37.1-darwin_aarch64.tar.zst` had SHA-256
+`0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75`.
+The extracted `lib/lean/libleanshared.dylib` matched the installed bytes.
+The library digest lives in `toolchain/runtime-v4.37.1-darwin-arm64.sha256`.
+
+Update both lean-toolchain files together. Rebuild the example, regenerate
+its wrapper from the selected release, and exercise the actual loader.
+
+```sh
+(cd examples/hello && lake build Hello)
+go run ./cmd/golean bind examples/hello Hello main > "$dir/hello_gen.go"
+cp "$dir/hello_gen.go" examples/hello/hello_gen.go
+CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
+```
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean
 driver came from `tmc/provably-correct-go` at `910d59c4`.
