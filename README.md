@@ -132,8 +132,12 @@ GOLEAN_TEST_HELLO=1 go test ./examples/hello ./environment
 
 Bind reads direct exports from the built module. It rejects nullary
 definitions because Lean emits them as data. It checks Lean types and
-compiler IR for UInt8, UInt16, UInt32, UInt64, Bool and String. Use simple
-module names with ASCII letters and digits. Build the shared library and
+compiler IR for UInt8, UInt16, UInt32, UInt64, Bool, String, ByteArray and
+`Option UInt64`. Byte arrays are copied to and from Go byte slices. A nil
+`*uint64` represents `none`. Bind also accepts nontrivial structures with
+supported scalar fields when their constructor layout is known.
+
+Use simple module names with ASCII letters and digits. Build the shared library and
 regenerate the Go file from the same source. Open checks the runtime, but
 cannot detect a stale export signature in your library. Initialize only
 one module per process. Pass valid UTF-8 strings.
