@@ -54,6 +54,13 @@ where
     set (m.insert e rows.size, rows.push row)
     return rows.size
 
+def moduleDecls (env : Environment) (root : Name) : Array Name := Id.run do
+  let mut decls := #[]
+  for (name, _) in env.constants.map₁ do
+    if owner env name == root && !name.isInternalDetail then
+      decls := decls.push name
+  return decls.qsort (fun a b => a.toString < b.toString)
+
 def summary (env : Environment) (n : Name) : MetaM Json := do
   let ci ← getConstInfo n
   return Json.mkObj [
@@ -61,12 +68,48 @@ def summary (env : Environment) (n : Name) : MetaM Json := do
     ("kind", toJson (constantKind ci)), ("type", toJson (toString (← ppExpr ci.type))),
     ("axioms", toJson (names (← GoLean.axioms n)))]
 
+def inspectOne (env : Environment) (n : Name) (includeTypeExpr : Bool) : MetaM Json := do
+  let ci ← getConstInfo n
+  let ax ← GoLean.axioms n
+  let typeUses := ci.type.getUsedConstants
+  let bodyUses := (ci.value? true).map (·.getUsedConstants) |>.getD #[]
+  let mut typeDeps : NameSet := {}
+  for dep in typeUses do
+    for d in ← GoLean.dependencies dep do
+      typeDeps := typeDeps.insert d
+  let typeClosure := typeDeps.toArray.filter (· != n)
+  let allClosure := (← GoLean.dependencies n).filter (· != n)
+  let mut unsafeDeps := #[]
+  let mut externDeps := #[]
+  let mut implByDeps := #[]
+  for dep in allClosure do
+    if let some dci := env.constants.find? dep then
+      if dci.isUnsafe then unsafeDeps := unsafeDeps.push dep
+    if isExtern env dep then externDeps := externDeps.push dep
+    if (Compiler.getImplementedBy? env dep).isSome then implByDeps := implByDeps.push dep
+  let typeExprJson := if includeTypeExpr then toJson (nodes ci.type) else Json.null
+  return Json.mkObj [
+    ("name", toJson n.toString),
+    ("module", toJson (owner env n).toString),
+    ("kind", toJson (constantKind ci)),
+    ("type", toJson (toString (← ppExpr ci.type))),
+    ("universes", toJson (ci.levelParams.map toString)),
+    ("typeExpr", typeExprJson),
+    ("axioms", toJson (names ax)),
+    ("typeUses", toJson (names typeUses)),
+    ("bodyUses", toJson (names bodyUses)),
+    ("transitiveDeps", toJson (names allClosure)),
+    ("typeTransitiveDeps", toJson (names typeClosure)),
+    ("unsafe", toJson ci.isUnsafe),
+    ("extern", toJson (isExtern env n)),
+    ("implementedBy", toJson ((Compiler.getImplementedBy? env n).map toString)),
+    ("unsafeDeps", toJson (names unsafeDeps)),
+    ("externDeps", toJson (names externDeps)),
+    ("implementedByDeps", toJson (names implByDeps))]
+
 def query (env : Environment) (root n : Name) : MetaM Json := do
   if n.isAnonymous then
-    let mut decls := #[]
-    for (name, _) in env.constants.map₁ do
-      if owner env name == root && !name.isInternalDetail then decls := decls.push name
-    return Json.mkObj [("names", toJson (names decls))]
+    return Json.mkObj [("names", toJson (names (moduleDecls env root)))]
   let ci ← getConstInfo n
   let ax ← GoLean.axioms n
   let mut users := #[]
@@ -89,21 +132,31 @@ def query (env : Environment) (root n : Name) : MetaM Json := do
 def parse (s : String) : IO Name := do
   let some n := Syntax.decodeNameLit ("`" ++ s) | throw <| .userError s!"invalid name {s}"
   return n
-end Inspect
 
-unsafe def main (args : List String) : IO Unit := do
-  let root :: mode :: args := args | throw <| .userError "expected module and query"
-  let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
-  let mod ← Inspect.parse root
-  let ns ← args.mapM Inspect.parse
-  initSearchPath (← findSysroot)
-  enableInitializersExecution
-  let env ← importModules #[{module := mod}] {} (loadExts := true)
+def runAction (env : Environment) (mod : Name) (mode : String) (ns : List Name) (includeTypeExpr : Bool := true) : IO Json := do
   let ctx : Core.Context := { fileName := "<query>", fileMap := default, maxHeartbeats := 0 }
   let action : MetaM Json := match mode, ns with
     | "list", [] => Inspect.query env mod .anonymous
     | "lookup", [n] => Inspect.query env mod n
     | "summary", _ => do return toJson (← ns.mapM (Inspect.summary env))
+    | "inspect", [] => do
+      let targets := (moduleDecls env mod).toList
+      return toJson (← targets.mapM (fun n => Inspect.inspectOne env n includeTypeExpr))
+    | "inspect", _ => do
+      return toJson (← ns.mapM (fun n => Inspect.inspectOne env n includeTypeExpr))
     | _, _ => throwError "invalid query"
   let (data, _) ← (action.run' {} {}).toIO ctx {env}
+  return data
+
+end Inspect
+
+unsafe def main (args : List String) : IO Unit := do
+  initSearchPath (← findSysroot)
+  enableInitializersExecution
+  let root :: mode :: args := args | throw <| .userError "expected module and query"
+  let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
+  let mod ← Inspect.parse root
+  let ns ← args.mapM Inspect.parse
+  let env ← importModules #[{module := mod}] {} (loadExts := true)
+  let data ← Inspect.runAction env mod mode ns true
   IO.println s!"query {nonce} {data.compress}"
