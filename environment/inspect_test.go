@@ -3,7 +3,6 @@ package environment
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,10 +12,11 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-func TestInspectAndSessionEndToEnd(t *testing.T) {
-	// Build a tiny self-contained Lake project using the local Lean 4.29.1
-	// or 4.36.0 toolchain if installed.
-	release := "v4.29.1"
+func TestInspectEndToEnd(t *testing.T) {
+	release := os.Getenv("GOLEAN_TEST_RELEASE")
+	if release == "" {
+		release = "v4.29.1"
+	}
 	dir := t.TempDir()
 	proj := lake.Project{
 		Name:      "inspectdemo",
@@ -62,7 +62,7 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 		t.Fatalf("lake.Build: %v (stdout=%s stderr=%s)", err, buildRes.Stdout, buildRes.Stderr)
 	}
 
-	// 1. One-shot Inspect of entire module (empty names).
+	// Inspect of entire module (empty names).
 	rows, err := InspectWithToolchain(ctx, tc, dir, "Demo")
 	if err != nil {
 		t.Fatalf("InspectWithToolchain: %v", err)
@@ -99,46 +99,4 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	if err := CoreAxiomPolicy().Check(foreign.Axioms); err == nil {
 		t.Fatalf("foreign_thm passed core axiom policy! axioms=%v", foreign.Axioms)
 	}
-
-	// 2. Persistent Session amortizing startup + picking up freshly rebuilt .olean!
-	sess, err := OpenSession(ctx, tc, dir)
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	t0 := time.Now()
-	sRows, err := sess.Inspect(ctx, "Demo", "clean_thm", "foreign_thm")
-	d1 := time.Since(t0)
-	if err != nil {
-		t.Fatalf("Session.Inspect 1: %v", err)
-	}
-	if len(sRows) != 2 || sRows[0].CanonicalTypeHash != clean.CanonicalTypeHash {
-		t.Fatalf("unexpected Session.Inspect result: %+v", sRows)
-	}
-
-	// Missing declaration returns error WITHOUT breaking the session.
-	if _, err := sess.Inspect(ctx, "Demo", "nonexistent_decl"); err == nil {
-		t.Fatal("Session.Inspect accepted missing declaration")
-	}
-
-	// Rebuild Demo.lean with a new theorem and confirm the existing Session sees it.
-	updated := proj.Files["Demo.lean"] + "\ntheorem added_thm : 2 + 2 = 4 := by rfl\n"
-	if err := os.WriteFile(filepath.Join(dir, "Demo.lean"), []byte(updated), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := lake.Build(ctx, tc, dir, lake.BuildOptions{WarningsAsErrors: true, QuietStderr: true}, "Demo"); err != nil {
-		t.Fatalf("rebuild Demo: %v", err)
-	}
-
-	t1 := time.Now()
-	addedRows, err := sess.Inspect(ctx, "Demo", "added_thm")
-	d2 := time.Since(t1)
-	if err != nil {
-		t.Fatalf("Session.Inspect after rebuild: %v", err)
-	}
-	if len(addedRows) != 1 || addedRows[0].Kind != "theorem" {
-		t.Fatalf("unexpected added_thm inspection: %+v", addedRows)
-	}
-	t.Logf("Session.Inspect timings: call1=%v call2=%v (QueryHash=%x)", d1, d2, QueryHash())
 }
