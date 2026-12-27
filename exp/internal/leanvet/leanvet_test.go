@@ -230,13 +230,13 @@ func TestLeanVetCLIMissingModAndEmptyDirExit2(t *testing.T) {
 }
 
 func TestLeanVetFullModeStaleBuildAndUnlistedModule(t *testing.T) {
-	tcData, err := os.ReadFile(filepath.Join("..", "..", "..", "examples", "hello", "lean-toolchain"))
-	if err != nil {
-		t.Skipf("no example lean-toolchain: %v", err)
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE")
 	}
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
-		"lean-toolchain": string(tcData),
+		"lean-toolchain": "leanprover/lean4:" + pin + "\n",
 		"lakefile.toml":  "name = \"t\"\ndefaultTargets = [\"A\", \"B\"]\n\n[[lean_lib]]\nname = \"A\"\n\n[[lean_lib]]\nname = \"B\"\n",
 		"A.lean":         "theorem a_ok : 1 = 1 := rfl\n",
 		"B.lean":         "theorem b_ok : 2 = 2 := rfl\n",
