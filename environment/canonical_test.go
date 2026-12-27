@@ -122,3 +122,35 @@ func TestUnicodeUniverses(t *testing.T) {
 		t.Error("distinct subscripted universes have the same hash")
 	}
 }
+
+func TestQuotedUniverseNames(t *testing.T) {
+	hash := func(param, kind, value string) string {
+		t.Helper()
+		h, err := CanonicalTypeHash([]string{param}, []Node{{Kind: kind, Value: value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	for _, tt := range []struct {
+		name, kind     string
+		param1, value1 string
+		param2, value2 string
+		equal          bool
+	}{
+		{"different constants", "const", "u", "«foo u» [u]", "v", "«foo v» [v]", false},
+		{"same constant", "const", "u", "«foo u» [u]", "v", "«foo u» [v]", true},
+		{"quoted universe", "const", "«a b»", "List [«a b»]", "u", "List [u]", true},
+		{"brackets in names", "const", "«a [b]»", "Foo.«x [u]» [«a [b]»]", "u", "Foo.«x [u]» [u]", true},
+		{"dotted universe", "sort", "Foo.«a b»", "Foo.«a b» + 1", "u", "u + 1", true},
+		{"quoted delimiter", "sort", "«u + 1»", "«u + 1»", "u", "u + 1", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := hash(tt.param1, tt.kind, tt.value1)
+			b := hash(tt.param2, tt.kind, tt.value2)
+			if (a == b) != tt.equal {
+				t.Errorf("hashes for %q and %q equal = %t, want %t", tt.value1, tt.value2, a == b, tt.equal)
+			}
+		})
+	}
+}

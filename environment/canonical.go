@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // NormalizeType collapses whitespace runs in a pretty-printed Lean type for
@@ -157,32 +155,48 @@ func canonicalizeValue(kind, val string, univMap map[string]string) string {
 	case "const":
 		// query.lean encodes "{constName} {levels}". Only rename universe
 		// parameters inside the level list, never the constant name itself.
-		name, levels, ok := strings.Cut(val, " ")
-		if !ok || len(univMap) == 0 {
+		if len(univMap) == 0 {
 			return val
 		}
-		return name + " " + replaceIdentTokens(levels, univMap)
+		i := nameEnd(val)
+		if !strings.HasPrefix(val[i:], " [") || !strings.HasSuffix(val, "]") {
+			return val
+		}
+		return val[:i] + replaceIdentTokens(val[i:], univMap)
 	default:
 		return val
 	}
+}
+
+// nameEnd finds the first separator in a printed Lean level. A quoted
+// component of a name can contain spaces, brackets and even operators.
+func nameEnd(s string) int {
+	quoted := false
+	for i, r := range s {
+		switch r {
+		case '«':
+			quoted = true
+		case '»':
+			quoted = false
+		case ' ', '\t', '\r', '\n', '[', ']', ',', '(', ')', '+':
+			if !quoted {
+				return i
+			}
+		}
+	}
+	return len(s)
 }
 
 func replaceIdentTokens(s string, repl map[string]string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for len(s) > 0 {
-		r, size := utf8.DecodeRuneInString(s)
-		if !unicode.IsLetter(r) && r != '_' {
-			b.WriteString(s[:size])
-			s = s[size:]
+		end := nameEnd(s)
+		if end == 0 {
+			// All separators are ASCII.
+			b.WriteByte(s[0])
+			s = s[1:]
 			continue
-		}
-		end := strings.IndexFunc(s, func(r rune) bool {
-			return !(unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) ||
-				r == '_' || r == '.' || r == '\'')
-		})
-		if end < 0 {
-			end = len(s)
 		}
 		token := s[:end]
 		if name, ok := repl[token]; ok {
