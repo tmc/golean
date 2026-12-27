@@ -286,3 +286,34 @@ func (s *inputScan) findLeanSource(pkgPrefix, modPath string) (string, bool) {
 	}
 	return "", false
 }
+
+// Snapshot validates freshness and fingerprints the sources and artifacts
+// around a bulk operation. With no requested modules, it selects local builds.
+func Snapshot(ctx context.Context, root string, requested []string) (modules []string, build, sources string, err error) {
+	s, err := scanInputs(ctx, root, true)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if err := s.checkStaleBuilt(ctx); err != nil {
+		return nil, "", "", err
+	}
+	modules = slices.Clone(requested)
+	if len(modules) == 0 {
+		for m := range s.oleanByPkg[""] {
+			modules = append(modules, strings.ReplaceAll(m, "/", "."))
+		}
+	}
+	slices.Sort(modules)
+	if len(modules) == 0 {
+		return nil, "", "", fmt.Errorf("no local modules built")
+	}
+	for i, m := range modules {
+		if m == "" || (i > 0 && m == modules[i-1]) {
+			return nil, "", "", fmt.Errorf("invalid or duplicate module %q", m)
+		}
+		if err := s.checkRequestedModule(m); err != nil {
+			return nil, "", "", err
+		}
+	}
+	return modules, fmt.Sprintf("%x", s.buildDigest), fmt.Sprintf("%x", s.srcDigest), nil
+}
