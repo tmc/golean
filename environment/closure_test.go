@@ -13,52 +13,9 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-// The order in which Lean exports declarations depends on their names.
-// Exercise both entry points into the inductive/constructor cycle.
 func TestProjectionAxioms(t *testing.T) {
-	pin := os.Getenv("GOLEAN_TEST_RELEASE")
-	if pin == "" {
-		t.Skip("set GOLEAN_TEST_RELEASE to a reviewed release")
-	}
-	dir := t.TempDir()
-	var src strings.Builder
-	src.WriteString("def Hole : Prop := sorry\n")
-	var names []string
-	for i := range 24 {
-		fmt.Fprintf(&src, `structure G%[1]d : Prop where
-  cap : True
-  each : Hole
-theorem use%[1]d (g : G%[1]d) : True := g.cap
-`, i)
-		names = append(names, fmt.Sprintf("use%d", i))
-	}
-	src.WriteString(`
-axiom marker : Prop
-opaque wrapped : Prop := marker
-@[extern "golean_test_external"] opaque externalN : Nat
-structure Box : Prop where
-  cap : True
-  other : wrapped
-  eq : externalN = externalN
-theorem clean : True := True.intro
-`)
-	for file, text := range map[string]string{
-		"lean-toolchain": "leanprover/lean4:" + pin + "\n",
-		"lakefile.toml":  "name = \"fixture\"\n[[lean_lib]]\nname = \"Fix\"\n",
-		"Fix.lean":       src.String(),
-	} {
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	dir, tc, names := projectionFixture(t)
 	ctx := t.Context()
-	tc, err := toolchain.Subprocess(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := lake.Command(ctx, tc, dir, "build", "Fix").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
 	rows, err := Summarize(ctx, dir, "Fix", append(names, "Box.cap", "clean")...)
 	if err != nil {
 		t.Fatal(err)
@@ -106,4 +63,54 @@ run_meta do
 	if out, err := lake.Command(ctx, tc, dir, "env", "lean", "Reach.lean").CombinedOutput(); err != nil {
 		t.Fatalf("reach: %v\n%s", err, out)
 	}
+}
+
+// The order in which Lean exports declarations depends on their names.
+// Exercise both entry points into the inductive/constructor cycle.
+func projectionFixture(t *testing.T) (string, toolchain.Toolchain, []string) {
+	t.Helper()
+	pin := os.Getenv("GOLEAN_TEST_RELEASE")
+	if pin == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE to a reviewed release")
+	}
+	dir := t.TempDir()
+	var src strings.Builder
+	src.WriteString("def Hole : Prop := sorry\n")
+	var names []string
+	for i := range 24 {
+		fmt.Fprintf(&src, `structure G%[1]d : Prop where
+  cap : True
+  each : Hole
+theorem use%[1]d (g : G%[1]d) : True := g.cap
+`, i)
+		names = append(names, fmt.Sprintf("use%d", i))
+	}
+	src.WriteString(`
+axiom marker : Prop
+opaque wrapped : Prop := marker
+@[extern "golean_test_external"] opaque externalN : Nat
+structure Box : Prop where
+  cap : True
+  other : wrapped
+  eq : externalN = externalN
+theorem clean : True := True.intro
+`)
+	for file, text := range map[string]string{
+		"lean-toolchain": "leanprover/lean4:" + pin + "\n",
+		"lakefile.toml":  "name = \"fixture\"\n[[lean_lib]]\nname = \"Fix\"\n",
+		"Fix.lean":       src.String(),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	tc, err := toolchain.Subprocess(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lake.Command(ctx, tc, dir, "build", "Fix").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	return dir, tc, names
 }

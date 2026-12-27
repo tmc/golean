@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/tmc/golean/lake"
@@ -104,11 +103,11 @@ func queryWithToolchain(ctx context.Context, tc toolchain.Toolchain, root, modul
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	path := filepath.Join(tmp, "Query.lean")
-	if err := os.WriteFile(path, source, 0600); err != nil {
+	args, err := queryArgs(ctx, tc, tmp)
+	if err != nil {
 		return err
 	}
-	args := []string{"env", "lean", "--run", path, module, mode}
+	args = append(args, module, mode)
 	cmd := lake.Command(ctx, tc, root, append(args, names...)...)
 	nonce := rand.Text()
 	res, err := worker.RunCaptured(ctx, cmd, []byte(nonce+"\n"), 64<<20, 64<<10, false)

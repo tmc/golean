@@ -62,6 +62,24 @@ For repeated interactive queries, `environment.OpenSession` reuses one
 import. Close the session when done. Switching modules or changing local
 build inputs restarts the worker. Reopen after changes to external inputs.
 
+### Query cache
+
+On macOS and Linux, GoLean compiles its query script once per Lean
+revision, platform, script and compiler command. One-shot queries and
+session workers share the helper. Set `GOLEAN_QUERY_CACHE=off` to use
+`lean --run` for CI, release checks or independent verification.
+Compilation or cache setup failure selects the script. Once launched,
+a failing query returns its error without a retry.
+
+The default is `golean-query` inside the OS user cache. An absolute
+`GOLEAN_QUERY_CACHE` path selects a dedicated directory under an existing
+trusted parent. GoLean requires a user-owned directory with mode 0700
+and no symlinks. It checks SHA-256 before each launch, rebuilds damaged
+entries and executes a private copy. This catches accidental changes.
+Anyone who can replace both the executable and its checksum can falsify
+results. Use trusted toolchains and workspaces. `Provenance.QuerySHA256`
+identifies the script in either mode.
+
 ## Call compiled Lean from Go
 
 The root package uses [purego](https://github.com/ebitengine/purego)

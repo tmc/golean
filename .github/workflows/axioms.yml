@@ -14,6 +14,7 @@ jobs:
         lean: [v4.29.1, v4.34.0, v4.36.0, v4.37.1]
     env:
       GOLEAN_TEST_RELEASE: ${{ matrix.lean }}
+      GOLEAN_QUERY_CACHE: 'off'
       GOWORK: 'off'
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +35,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/axioms.log"
           go test -count=1 -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... | tee "$log"
-          for test in TestProjectionAxioms TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
+          for test in TestProjectionAxioms TestCompiledQueries TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
             if ! grep -q "^--- PASS: $test " "$log"; then
               echo "$test did not run to completion" >&2
               exit 1

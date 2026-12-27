@@ -90,7 +90,7 @@ its wrapper from the selected release, and exercise the actual loader.
 (cd examples/hello && lake build Hello)
 go run ./cmd/golean bind examples/hello Hello main > "$dir/hello_gen.go"
 cp "$dir/hello_gen.go" examples/hello/hello_gen.go
-CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
+GOLEAN_QUERY_CACHE=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
 ```
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean

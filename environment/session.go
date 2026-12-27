@@ -65,13 +65,8 @@ func OpenSession(ctx context.Context, tc toolchain.Toolchain, root string) (*Ses
 	if err != nil {
 		return nil, err
 	}
-	scriptPath := filepath.Join(tmp, "Query.lean")
-	if err := os.WriteFile(scriptPath, source, 0600); err != nil {
-		os.RemoveAll(tmp)
-		return nil, err
-	}
 	s := &Session{tc: tc, root: absRoot, tmpDir: tmp, digest: digest}
-	if err := s.start(); err != nil {
+	if err := s.start(ctx); err != nil {
 		os.RemoveAll(tmp)
 		return nil, err
 	}
@@ -88,9 +83,12 @@ func OpenSession(ctx context.Context, tc toolchain.Toolchain, root string) (*Ses
 	return s, nil
 }
 
-func (s *Session) start() error {
-	scriptPath := filepath.Join(s.tmpDir, "Query.lean")
-	cmd := lake.Command(context.Background(), s.tc, s.root, "env", "lean", "--run", scriptPath, "--serve")
+func (s *Session) start(ctx context.Context) error {
+	args, err := queryArgs(ctx, s.tc, s.tmpDir)
+	if err != nil {
+		return err
+	}
+	cmd := lake.Command(context.Background(), s.tc, s.root, append(args, "--serve")...)
 	isolateProcessGroup(cmd)
 	cmd.WaitDelay = time.Second
 
@@ -273,7 +271,7 @@ func (s *Session) call(ctx context.Context, req serveRequest, out any) error {
 	}
 	if (s.module != "" && s.module != req.Module) || s.digest != digest {
 		s.stop()
-		if err := s.start(); err != nil {
+		if err := s.start(ctx); err != nil {
 			s.closeLocked()
 			return err
 		}
