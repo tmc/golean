@@ -13,13 +13,16 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 	"github.com/tmc/golean/worker"
 )
 
 //go:embed query.lean
-var source []byte
+var querySource string
+
+var source = []byte(leanquery.Prelude + querySource)
 
 // Node is one Lean expression. Args indexes earlier nodes in the same
 // slice. The last node is the root. Bound variables use de Bruijn indices.

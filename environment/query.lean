@@ -1,4 +1,3 @@
-import Lean
 open Lean Meta
 
 namespace Inspect
@@ -60,7 +59,7 @@ def summary (env : Environment) (n : Name) : MetaM Json := do
   return Json.mkObj [
     ("name", toJson n.toString), ("module", toJson (owner env n).toString),
     ("kind", toJson (constantKind ci)), ("type", toJson (toString (← ppExpr ci.type))),
-    ("axioms", toJson (names (← collectAxioms n)))]
+    ("axioms", toJson (names (← GoLean.axioms n)))]
 
 def query (env : Environment) (root n : Name) : MetaM Json := do
   if n.isAnonymous then
@@ -69,7 +68,7 @@ def query (env : Environment) (root n : Name) : MetaM Json := do
       if owner env name == root && !name.isInternalDetail then decls := decls.push name
     return Json.mkObj [("names", toJson (names decls))]
   let ci ← getConstInfo n
-  let ax ← collectAxioms n
+  let ax ← GoLean.axioms n
   let mut users := #[]
   for (name, info) in env.constants.map₁ do
     if info.type.getUsedConstants.contains n ||
