@@ -77,4 +77,13 @@ def chainEcho (c : Chain) : Chain := c
 @[export unsup_nullary]
 def nullaryVal : UInt64 := 42
 
+@[export unsup_array_u32]
+def arrayU32 (xs : Array UInt32) : Array UInt32 := xs
+
+@[export unsup_except_param]
+def exceptParam (x : Except String UInt64) : Except String UInt64 := x
+
+@[export unsup_except_error]
+def exceptError (n : UInt64) : Except UInt64 UInt64 := .error n
+
 end Unsupported

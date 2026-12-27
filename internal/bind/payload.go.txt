@@ -1,0 +1,14 @@
+
+func readUInt64(o lean.Object) (uint64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed UInt64 layout")
+	}
+	return liblean.UnboxUint64(o), nil
+}
+
+func readString(o lean.Object) (string, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != lean.TagString {
+		return "", fmt.Errorf("unexpected Lean String layout")
+	}
+	return lean.String(o), nil
+}

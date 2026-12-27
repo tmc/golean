@@ -1,0 +1,43 @@
+
+// newArray owns only the initialized prefix. If conversion fails, Dec
+// visits exactly that prefix and releases each successfully boxed value.
+func newArray[T any](xs []T, box func(T) (lean.Object, error)) (lean.Object, error) {
+	n := uint64(len(xs))
+	if n > (^uint64(0)-24)/8 {
+		return 0, fmt.Errorf("Lean Array size overflow")
+	}
+	a, err := liblean.AllocArray(0, n)
+	if err != nil {
+		return 0, err
+	}
+	for i, x := range xs {
+		v, err := box(x)
+		if err != nil {
+			lean.Dec(a)
+			return 0, fmt.Errorf("array element %d: %w", i, err)
+		}
+		liblean.ArraySetCore(a, uint64(i), v)
+		liblean.ArraySetSize(a, uint64(i+1))
+	}
+	return a, nil
+}
+
+// readArray copies the elements while their owner is still live.
+func readArray[T any](a lean.Object, unbox func(lean.Object) (T, error)) ([]T, error) {
+	if a == 0 || lean.IsScalar(a) || lean.Tag(a) != lean.TagArray {
+		return nil, fmt.Errorf("unexpected Lean Array layout")
+	}
+	n := liblean.ArraySize(a)
+	if n > liblean.ArrayCapacity(a) || n > (^uint64(0)-24)/8 {
+		return nil, fmt.Errorf("invalid Lean Array size %d", n)
+	}
+	xs := make([]T, int(n))
+	for i := range xs {
+		x, err := unbox(liblean.ArrayGetCore(a, uint64(i)))
+		if err != nil {
+			return nil, fmt.Errorf("array element %d: %w", i, err)
+		}
+		xs[i] = x
+	}
+	return xs, nil
+}

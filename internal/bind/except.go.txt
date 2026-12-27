@@ -1,0 +1,17 @@
+
+// readExcept borrows the payload from o. The caller retains o until
+// the payload has been copied into Go.
+func readExcept(o lean.Object) (lean.Object, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) > 1 || liblean.CtorNumObjs(o) != 1 {
+		return 0, fmt.Errorf("unexpected Except layout")
+	}
+	v := lean.Field(o, 0)
+	if lean.Tag(o) == 0 {
+		msg, err := readString(v)
+		if err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("%s", msg)
+	}
+	return v, nil
+}

@@ -160,6 +160,7 @@ func TestRichNative(t *testing.T) {
 		"lean-toolchain",
 		"lakefile.toml",
 		"Rich.lean",
+		"Oracle.lean",
 		"Unsupported.lean",
 	})
 
@@ -250,6 +251,13 @@ replace github.com/tmc/golean => %s
 		t.Fatal(err)
 	}
 
+	oracle := tc.Command(ctx, "lake", "env", "lean", "--run", "Oracle.lean")
+	oracle.Dir = dir
+	outOracle := runCmd(t, oracle)
+	if err := os.WriteFile(filepath.Join(harnessDir, "oracle.jsonl"), outOracle, 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	testCmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-v", "-count=1", ".")
 	testCmd.Dir = harnessDir
 	testCmd.Env = append(os.Environ(),
@@ -316,6 +324,9 @@ func TestUnsupportedNative(t *testing.T) {
 		decl    string
 		wantSub string
 	}{
+		{"Unsupported.arrayU32", "expected Array"},
+		{"Unsupported.exceptParam", "only as a result"},
+		{"Unsupported.exceptError", "expected Except"},
 		{"Unsupported.optString", "only Option UInt64"},
 		{"Unsupported.optU32", "only Option UInt64"},
 		{"Unsupported.wrap64Echo", `with IR "u64"`},
@@ -406,6 +417,8 @@ const richHarnessTestSrc = `package richbind
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"math"
 	"os"
 	"runtime"
@@ -432,6 +445,64 @@ func getBindings(t *testing.T) *Bindings {
 }
 
 func u64Ptr(v uint64) *uint64 { return &v }
+
+func TestArraysAndExceptNative(t *testing.T) {
+	b := getBindings(t)
+	data, err := os.ReadFile("oracle.jsonl")
+	if err != nil { t.Fatal(err) }
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if len(lines) != 33 { t.Fatalf("oracle produced %d cases", len(lines)) }
+	for n, line := range lines {
+		var pair [][]uint64
+		if err := json.Unmarshal(line, &pair); err != nil || len(pair) != 2 || len(pair[0]) != n || len(pair[1]) != n {
+			t.Fatalf("oracle case %d = %s, %v", n, line, err)
+		}
+		xs, want := pair[0], pair[1]
+		before := slices.Clone(xs)
+		got, err := b.ArrayBump(xs)
+		if err != nil || !slices.Equal(got, want) || !slices.Equal(before, xs) {
+			t.Fatalf("ArrayBump(%v) = %v, %v, want %v", before, got, err, want)
+		}
+		got, err = b.CheckedBump(xs)
+		head, headErr := b.CheckedHead(xs)
+		if n == 0 {
+			if got != nil || err == nil || err.Error() != "empty" || head != 0 || headErr == nil || headErr.Error() != "empty λ 100%" {
+				t.Fatalf("empty cases = %v, %v, %d, %v", got, err, head, headErr)
+			}
+		} else if err != nil || headErr != nil || !slices.Equal(got,want) || head != xs[0] {
+			t.Fatalf("checked results for %v = %v, %v, %d, %v", xs, got, err, head, headErr)
+		}
+	}
+	if got, err := b.ArrayBump(nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("ArrayBump(nil) = %#v, %v", got, err)
+	}
+	in := []string{"", "α\x00β", "🦊"}
+	want := []string{"🦊", "α\x00β", ""}
+	for _, f := range []func([]string) ([]string,error){b.ArrayRev, b.CheckedRev} {
+		if got, err := f(in); err != nil || !slices.Equal(got,want) {
+			t.Fatalf("reverse = %q, %v, want %q", got, err, want)
+		}
+	}
+	if got, err := b.CheckedRev(nil); got != nil || err == nil || err.Error() != "" {
+		t.Fatalf("empty error string = %q, %v", got, err)
+	}
+	for range 100 {
+		if got, err := b.CheckedRev([]string{"valid", "\xff"}); got != nil || err == nil {
+			t.Fatalf("invalid UTF-8 = %q, %v", got, err)
+		}
+	}
+	if got, err := b.CheckedName(in[1]); got != in[1] || err != nil {
+		t.Fatalf("CheckedName = %q, %v", got, err)
+	}
+	if got, err := b.CheckedName(""); got != "" || err == nil || err.Error() != "missing" {
+		t.Fatalf("CheckedName error = %q, %v", got, err)
+	}
+	data = []byte{255, 0, 1}
+	got, err := b.CheckedBytes(data)
+	if err != nil || !bytes.Equal(got,data) { t.Fatalf("CheckedBytes = %v, %v", got, err) }
+	got[0] = 0
+	if data[0] != 255 { t.Fatal("result aliases input") }
+}
 
 func TestByteArrayNative(t *testing.T) {
 	b := getBindings(t)

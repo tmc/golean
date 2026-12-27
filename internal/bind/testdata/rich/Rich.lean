@@ -106,4 +106,32 @@ def flagsFlip (f : Flags) : Flags :=
     level := f.level ^^^ 0xff
     code := f.code + 1 }
 
+@[export rich_array_bump]
+def arrayBump (xs : Array UInt64) : Array UInt64 := xs.map (· + 1)
+
+@[export rich_array_rev]
+def arrayRev (xs : Array String) : Array String := xs.reverse
+
+@[export rich_checked_head]
+def checkedHead (xs : Array UInt64) : Except String UInt64 :=
+  match xs[0]? with
+  | none => .error "empty λ 100%"
+  | some n => .ok n
+
+@[export rich_checked_rev]
+def checkedRev (xs : Array String) : Except String (Array String) :=
+  if xs.isEmpty then .error "" else .ok (arrayRev xs)
+
+@[export rich_checked_name]
+def checkedName (s : String) : Except String String :=
+  if s.isEmpty then .error "missing" else .ok s
+
+@[export rich_checked_bump]
+def checkedBump (xs : Array UInt64) : Except String (Array UInt64) :=
+  if xs.isEmpty then .error "empty" else .ok (arrayBump xs)
+
+@[export rich_checked_bytes]
+def checkedBytes (b : ByteArray) : Except String ByteArray :=
+  if b.isEmpty then .error "empty" else .ok b
+
 end Rich

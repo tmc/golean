@@ -41,6 +41,8 @@ const (
 	kindByteArray
 	kindOptionUInt64
 	kindStruct
+	kindArrayUInt64
+	kindArrayString
 )
 
 type boundType struct {
@@ -49,6 +51,7 @@ type boundType struct {
 	raw    string
 	zero   string
 	st     *boundStruct
+	except bool
 }
 
 type boundField struct {
@@ -66,10 +69,11 @@ type boundStruct struct {
 }
 
 type resolver struct {
-	typeDefs      map[string]compiler.TypeDef
-	dupTypes      map[string]bool
-	structsByLean map[string]*boundStruct
-	structsByGo   map[string]*boundStruct
+	arrays, exceptions bool
+	typeDefs           map[string]compiler.TypeDef
+	dupTypes           map[string]bool
+	structsByLean      map[string]*boundStruct
+	structsByGo        map[string]*boundStruct
 }
 
 func newResolver(types []compiler.TypeDef) *resolver {
@@ -92,6 +96,12 @@ func newResolver(types []compiler.TypeDef) *resolver {
 func (r *resolver) resolve(ty compiler.LeanType, ir string) (boundType, error) {
 	if ty.Kind != "const" {
 		return boundType{}, fmt.Errorf("unsupported Lean type %s with IR %q", ty, ir)
+	}
+	if ty.Name == "Array" {
+		return r.array(ty, ir)
+	}
+	if ty.Name == "Except" {
+		return boundType{}, fmt.Errorf("Except is supported only as a result")
 	}
 	if ty.Name == "Option" {
 		if len(ty.Args) != 1 || ty.Args[0].Kind != "const" || ty.Args[0].Name != "UInt64" || len(ty.Args[0].Args) != 0 {
@@ -372,7 +382,7 @@ func Open(ctx context.Context,path string)(*Bindings,error){
 	return b,nil
 }
 `, d.Root, r.Profile.Release, pkg, fields.String(), structDecls.String(), r.Profile.Revision, r.Profile.Release, body.String(), strings.ReplaceAll(d.Root, ".", "_"))
-	return format.Source([]byte(src))
+	return format.Source([]byte(src + res.helpers()))
 }
 
 func emitCleanup(buf *bytes.Buffer, owned []string) {
@@ -382,7 +392,7 @@ func emitCleanup(buf *bytes.Buffer, owned []string) {
 }
 
 func emit(res *resolver, fields, body *bytes.Buffer, name string, x compiler.Export, ir compiler.Decl) error {
-	ret, err := res.resolve(x.Ret, ir.Type)
+	ret, err := res.result(x.Ret, ir.Type)
 	if err != nil {
 		return fmt.Errorf("result: %w", err)
 	}
@@ -405,6 +415,16 @@ func emit(res *resolver, fields, body *bytes.Buffer, name string, x compiler.Exp
 			owned = append(owned, a)
 		case kindByteArray:
 			fmt.Fprintf(&convert, "v%d,err:=lean.NewByteArray(%s)\nif err!=nil{\n", i, a)
+			emitCleanup(&convert, owned)
+			fmt.Fprintf(&convert, "return %s,err}\n", ret.zero)
+			a = fmt.Sprintf("v%d", i)
+			owned = append(owned, a)
+		case kindArrayUInt64, kindArrayString:
+			box := "liblean.BoxUint64"
+			if s.kind == kindArrayString {
+				box = "lean.NewString"
+			}
+			fmt.Fprintf(&convert, "v%d,err:=newArray(%s,%s)\nif err!=nil{\n", i, a, box)
 			emitCleanup(&convert, owned)
 			fmt.Fprintf(&convert, "return %s,err}\n", ret.zero)
 			a = fmt.Sprintf("v%d", i)
@@ -444,6 +464,29 @@ func emit(res *resolver, fields, body *bytes.Buffer, name string, x compiler.Exp
 	fmt.Fprintf(fields, "// %s calls %s.\n%s %s\n", name, x.Decl, name, sig)
 	fmt.Fprintf(body, "var call%s func(%s)%s\nif err:=lib.Func(&call%s,%q);err!=nil{return nil,err}\n", name, strings.Join(raw, ","), ret.raw, name, x.Export)
 	fmt.Fprintf(body, "b.%s=%s{\n%sresult:=call%s(%s)\n", name, sig, convert.String(), name, strings.Join(args, ","))
+	if ret.except || ret.kind == kindArrayUInt64 || ret.kind == kindArrayString {
+		fmt.Fprintf(body, "if result==0{return %s,fmt.Errorf(\"unexpected null result\")}\ndefer lean.Dec(result)\n", ret.zero)
+		value := "result"
+		if ret.except {
+			fmt.Fprintf(body, "payload,err:=readExcept(result)\nif err!=nil{return %s,err}\n", ret.zero)
+			value = "payload"
+		}
+		switch ret.kind {
+		case kindArrayUInt64:
+			fmt.Fprintf(body, "return readArray(%s,readUInt64)}\n", value)
+		case kindArrayString:
+			fmt.Fprintf(body, "return readArray(%s,readString)}\n", value)
+		case kindScalar:
+			fmt.Fprintln(body, "return readUInt64(payload)}")
+		case kindString:
+			fmt.Fprintln(body, "return readString(payload)}")
+		case kindByteArray:
+			fmt.Fprintln(body, "return lean.ByteArray(payload)}")
+		default:
+			return fmt.Errorf("unsupported boxed result %s", x.Ret)
+		}
+		return nil
+	}
 	switch ret.kind {
 	case kindString:
 		fmt.Fprintln(body, "defer lean.Dec(result);return lean.String(result),nil}")
