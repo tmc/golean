@@ -83,27 +83,6 @@ func Open(ctx context.Context, file string) (*Session, error) {
 	return OpenCommand(path, cmd)
 }
 
-// OpenLake starts the project's pinned Lake language server (`lake serve`) so
-// unsaved buffers can resolve Lake package imports and local dependencies.
-// The context controls the lifetime of the session. Only open trusted projects.
-func OpenLake(ctx context.Context, file string) (*Session, error) {
-	path, err := filepath.Abs(file)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := toolchain.Find(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	tc, err := toolchain.Subprocess(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	cmd := tc.Command(ctx, "lake", "serve")
-	cmd.Dir = dir
-	return OpenCommand(path, cmd)
-}
-
 // OpenCommand starts a trusted Lean language server for file. Set cmd.Dir
 // to the project root. Use exec.CommandContext to bound the session lifetime.
 // OpenCommand owns the command, its standard streams and its process group.

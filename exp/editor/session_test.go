@@ -131,3 +131,11 @@ func ExampleOpen() {
 	fmt.Println(err != nil)
 	// Output: true
 }
+
+func ExampleOpenLake() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := OpenLake(ctx, "Example.lean")
+	fmt.Println(err != nil)
+	// Output: true
+}
