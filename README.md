@@ -62,6 +62,11 @@ For repeated interactive queries, `environment.OpenSession` reuses one
 import. Close the session when done. Switching modules or changing local
 build inputs restarts the worker. Reopen after changes to external inputs.
 
+GoLean sets `LEAN_ABORT_ON_PANIC=1` for its query processes, persistent
+sessions and compiler inspection driver. A Lean panic stops the process
+and the caller receives an error. This setting does not apply to ordinary
+Lake builds, `golean exec` or direct native calls.
+
 ### Query cache
 
 On macOS and Linux, GoLean compiles its query script once per Lean
@@ -147,7 +152,7 @@ Choose the check that matches the task.
 - Generated bindings and the native doctor probe check the runtime
   digest before loading code into the Go process.
 
-The checked-in native bindings target **4.37.1** on macOS arm64. Each process uses one
+The checked-in native bindings target **4.37.1** on macOS arm64 and Linux arm64. Each process uses one
 matching runtime. Selecting another toolchain changes the subprocess
 environment. It cannot retarget native code already linked into a Go binary.
 For native use on another release, regenerate in a separate checkout and
@@ -223,7 +228,9 @@ use qualified, trusted programs. A worker does not sandbox imports.
 
 ## Linux checks
 
-Linux requires separate regeneration. Lean v4.36.0 has Linux arm64 and amd64 profiles. The arm64 example
-has run in a Linux VM. Linux amd64 is experimental and unqualified
-pending an end-to-end run on amd64 hardware. The profile checks the main libleanshared file.
-It assumes a trusted toolchain installation and project.
+On Lean 4.37.1 a Linux arm64 VM ran the shared bindings, native C
+comparisons, Hello, compiler inspection and environment queries in both
+script and compiled modes. See [release checks](docs/releases.md) for
+regeneration and runtime verification. The digest covers the main
+`libleanshared.so` file. Other libraries and the project must be trusted.
+Linux amd64 remains experimental and untested with 4.37.1.

@@ -83,6 +83,25 @@ archive `lean-4.37.1-darwin_aarch64.tar.zst` had SHA-256
 The extracted `lib/lean/libleanshared.dylib` matched the installed bytes.
 The library digest lives in `toolchain/runtime-v4.37.1-darwin-arm64.sha256`.
 
+The Linux arm64 archive `lean-4.37.1-linux_aarch64.tar.zst` had SHA-256
+`58a922df91f3ffb084639f0cacc2cf370716c520a41d26c2a4da7e22fc31078f`.
+Its extracted `lib/lean/libleanshared.so` matched the VM installation and
+`toolchain/runtime-v4.37.1-linux-arm64.sha256`. This digest covers only
+the main library.
+
+For Linux arm64 use the profile ending in `-linux-arm64.json`. Generation
+with libgen 75ba0147 differs from macOS in the version header digest,
+the platform string and floating-point min/max translations. Keep the
+shared macOS output and review `liblean/target_linux_arm64.go` on every
+regeneration. The generated variable name can change. Check
+`TestPlatformTarget` against each installed header and run the C comparisons
+on both the shared and freshly generated bindings.
+
+The 4.37.1 checks on macOS arm64 and in an Ubuntu arm64 VM covered native
+calls, C comparisons, Hello, compiler inspection and environment queries.
+The parity tests enable a private cache even with the default cache off.
+Linux amd64 is experimental and untested for this release.
+
 Update both lean-toolchain files together. Rebuild the example, regenerate
 its wrapper from the selected release, and exercise the actual loader.
 
@@ -90,7 +109,7 @@ its wrapper from the selected release, and exercise the actual loader.
 (cd examples/hello && lake build Hello)
 go run ./cmd/golean bind examples/hello Hello main > "$dir/hello_gen.go"
 cp "$dir/hello_gen.go" examples/hello/hello_gen.go
-GOLEAN_QUERY_CACHE=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
+GOLEAN_TEST_RELEASE=v4.37.1 GOLEAN_QUERY_CACHE=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
 ```
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean

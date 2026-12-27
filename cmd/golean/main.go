@@ -228,7 +228,7 @@ func test(ctx context.Context, t toolchain.Toolchain, libgen string) error {
 	if err != nil {
 		return err
 	}
-	rootTests := strings.Fields("TestIncHeader TestVersion TestCheckVersion TestScalars TestString TestOwnedArgument TestConstructor TestIOResult TestLayout")
+	rootTests := strings.Fields("TestIncHeader TestVersion TestPlatformTarget TestCheckVersion TestScalars TestString TestOwnedArgument TestConstructor TestIOResult TestLayout")
 	libTests := strings.Fields("TestSymbols TestInline TestImportDoesNotLoad TestHasUnknownSymbol TestCheckLibSymUnknown TestLoadConflict TestSymbolErrorCause TestBindFailuresReportsUnbound TestLibraryConflictImplicit")
 	tests := strings.Join(slices.Concat(rootTests, libTests), "|")
 	for _, name := range inline {

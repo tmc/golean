@@ -426,3 +426,37 @@ func BenchmarkGreet(b *testing.B) {
 		lean.Dec(greet(s))
 	}
 }
+
+// The translated inline embeds LEAN_PLATFORM_TARGET from version.h. A
+// shared header revision alone cannot distinguish macOS from Linux.
+func TestPlatformTarget(t *testing.T) {
+	need(t)
+	prefix, err := leanOutput("--print-prefix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(prefix, "include", "lean", "version.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "#define LEAN_PLATFORM_TARGET "); ok {
+			want, err = strconv.Unquote(strings.TrimSpace(v))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want == "" {
+		t.Fatal("missing LEAN_PLATFORM_TARGET")
+	}
+	target, err := liblean.SystemPlatformTarget(liblean.Box(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lean.Dec(target)
+	if got := lean.String(target); got != want {
+		t.Fatalf("SystemPlatformTarget = %q, want %q", got, want)
+	}
+}

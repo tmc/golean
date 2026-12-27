@@ -11,7 +11,12 @@ cgo. The checked-in bindings cover 213 functions. The golean command
 checks toolchain pins, describes a built module and generates Go calls
 for supported signatures. Bind rejects nullary data exports.
 
-The current native target is macOS arm64. The Linux arm64 VM run used Lean 4.36.0.
+The same Lean 4.37.1 bindings ran on macOS arm64 and in a Linux arm64
+VM, including C comparisons and Hello. Both platforms ran the compiler
+and environment tests. Environment queries can reuse a compiled helper.
+Set `GOLEAN_QUERY_CACHE=off` to run the script. Audit processes abort on
+Lean panics. Generated wrappers document the limits of direct calls.
+
 Linux amd64 remains experimental and unqualified. The other release
 profiles support toolchain selection and separate regeneration trials.
 Changing the selected toolchain cannot switch an initialized runtime.

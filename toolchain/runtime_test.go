@@ -54,25 +54,36 @@ func TestNativePin(t *testing.T) {
 	if release != liblean.HeaderRelease {
 		t.Fatalf("pin %s differs from generated %s", release, liblean.HeaderRelease)
 	}
-	data, err := profiles.ReadFile("releases/" + release + ".json")
-	if err != nil {
-		t.Fatal(err)
+	digests := map[string]string{}
+	for _, platform := range []string{"darwin-arm64", "linux-arm64"} {
+		goos, arch, _ := strings.Cut(platform, "-")
+		data, err := profiles.ReadFile(profilePath(release, goos, arch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p Profile
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Platform != platform || p.Release != release || p.Revision != liblean.HeaderCommit || p.Headers["lean/lean.h"] != liblean.HeaderSHA256 {
+			t.Fatalf("generated provenance differs from %s %s profile", release, platform)
+		}
+		b, err := runtimes.ReadFile("runtime-" + release + "-" + platform + ".sha256")
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := strings.TrimSpace(string(b))
+		if sum, err := hex.DecodeString(digest); err != nil || len(sum) != sha256.Size {
+			t.Fatalf("invalid %s %s digest", release, platform)
+		}
+		digests[platform] = digest
 	}
-	var p Profile
-	if err := json.Unmarshal(data, &p); err != nil {
-		t.Fatal(err)
-	}
-	if p.Revision != liblean.HeaderCommit || p.Headers["lean/lean.h"] != liblean.HeaderSHA256 {
-		t.Fatalf("generated provenance differs from %s profile", release)
-	}
-	b, err := runtimes.ReadFile("runtime-" + release + "-" + p.Platform + ".sha256")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum, err := hex.DecodeString(strings.TrimSpace(string(b))); err != nil || len(sum) != sha256.Size {
-		t.Fatalf("invalid %s digest", release)
-	}
-	if checkRuntime(Profile{Release: release, Platform: "linux-amd64"}, strings.TrimSpace(string(b))) == nil && p.Platform != "linux-amd64" {
-		t.Fatal("accepted runtime for another platform")
+	for platform := range digests {
+		for source, sum := range digests {
+			err := checkRuntime(Profile{Release: release, Platform: platform}, sum)
+			if (err == nil) != (platform == source) {
+				t.Errorf("%s runtime on %s: %v", source, platform, err)
+			}
+		}
 	}
 }
