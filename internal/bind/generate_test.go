@@ -49,7 +49,7 @@ func TestGenerate(t *testing.T) {
 			}
 			got, err := Generate("example", r)
 			if test.want == "" {
-				if err != nil || !strings.Contains(string(got), "F func(a0 bool) (uint16, error)") {
+				if err != nil || !strings.Contains(string(got), "without a Go error") || !strings.Contains(string(got), "Direct calls cannot be interrupted") || !strings.Contains(string(got), "F func(a0 bool) (uint16, error)") {
 					t.Fatal(string(got), err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), test.want) {
