@@ -52,7 +52,7 @@ type Inspection struct {
 	ImplementedByDeps  []string   `json:"implementedByDeps"`
 }
 
-// Inspect imports module once and returns full [Inspection] records for names.
+// Inspect returns full [Inspection] records for names.
 // When names is empty, Inspect returns records for all non-internal
 // declarations defined in module, sorted by name.
 func Inspect(ctx context.Context, dir, module string, names ...string) ([]Inspection, error) {

@@ -1,5 +1,5 @@
 // Package environment inspects declarations in a built Lean module.
-// Importing a module runs initializers. Only query trusted projects.
+// Queries filter project extensions. Trust Lake, packages and the toolchain.
 package environment
 
 import (
@@ -91,7 +91,7 @@ type Summary struct {
 	Axioms     []string   `json:"axioms"`
 }
 
-// Summarize reads declarations in request order with one module import.
+// Summarize reads declarations in request order in a single batch.
 // It omits proof bodies and reverse dependencies. Any missing name fails
 // the whole request.
 func Summarize(ctx context.Context, dir, module string, names ...string) ([]Summary, error) {

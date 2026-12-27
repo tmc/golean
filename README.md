@@ -13,9 +13,9 @@ Go libraries and tools for working with [Lean 4](https://lean-lang.org).
 See [experimental vet tools](exp/README.md) for source previews, compiled axiom checks and Go bridge checks.
 
 **Experimental.** Use trusted projects and toolchains. Lake can run project
-code and environment queries run module initializers. The caller decides
-which statements and axioms to accept. Go semantics, translation and proof
-policy belong to the projects using these packages.
+code with your permissions. The caller decides which statements and axioms
+to accept. Go semantics, translation and proof policy belong to the projects
+using these packages.
 
 ## Inspect a project
 
@@ -32,7 +32,7 @@ golean summary examples/hello Hello Hello.add Hello.add_zero
 golean query examples/hello Hello Hello.add_zero
 ```
 
-`summary` imports the built module once and returns the name, defining
+`summary` reads the built module and returns the name, defining
 module, kind, pretty-printed type and transitive axioms for each declaration
 in order. A missing name fails the batch. The Go equivalent is
 
@@ -46,6 +46,23 @@ With a name, it also returns expression nodes, direct dependencies and
 direct users in the imported environment. Each invocation starts a Lean
 process. Rebuild changed sources and imports before querying.
 
+### What a query trusts
+
+Environment queries and sessions first read the import graph with extensions
+disabled. They then load the requested module and its project dependencies
+from temporary copies containing declarations and selected metadata, without
+project IR or registrations for initializers, parsers, macros, unexpanders
+or delaborators. Project notation may print as its underlying type or
+function. Compare structural statement hashes instead of printed text.
+
+Trust the Lean toolchain and the packages under `.lake/packages`. Those
+dependencies can still run code during import. Trust the Lake configuration
+and the build process too. `lake env` can evaluate project configuration,
+and `lake build` runs project code with your permissions. This filtering
+does not sandbox Lake or validate arbitrary binary files.
+
+### Provenance
+
 Each declaration returned by `Lookup`, `Summarize`, or `Inspect` includes
 `Provenance`. It records the toolchain identity, imported root module,
 query script hash and project-local build digest. The defining module
@@ -58,9 +75,10 @@ The digest excludes external packages outside the project, linked directories an
 native plugins. Rebuild before querying and avoid concurrent writes.
 Inspection alone establishes neither kernel replay nor axiom acceptance.
 
-For repeated interactive queries, `environment.OpenSession` reuses one
-import. Close the session when done. Switching modules or changing local
-build inputs restarts the worker. Reopen after changes to external inputs.
+For repeated interactive queries, `environment.OpenSession` reuses the
+loaded environment. Close the session when done. Switching modules or
+changing local build inputs restarts the worker. Reopen after changes to
+external inputs.
 
 GoLean sets `LEAN_ABORT_ON_PANIC=1` for its query processes, persistent
 sessions and compiler inspection driver. A Lean panic stops the process

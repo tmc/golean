@@ -202,7 +202,7 @@ func (s *Session) Lookup(ctx context.Context, module, name string) (*Declaration
 	return &d, nil
 }
 
-// Summarize reads declaration summaries in request order using one module import.
+// Summarize reads declaration summaries in request order in a single batch.
 func (s *Session) Summarize(ctx context.Context, module string, names ...string) ([]Summary, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no declarations requested")

@@ -157,6 +157,46 @@ def parse (s : String) : IO Name := do
   let some n := Syntax.decodeNameLit ("`" ++ s) | throw <| .userError s!"invalid name {s}"
   return n
 
+-- Project imports provide declarations and data for type printing and
+-- dependency checks. Keep the allowlist in sync with the queries below.
+def dataExtensions : List Name := [
+  -- names
+  `Lean.protectedExt, `Lean.namespacesExt, `Lean.aliasExtension, `Lean.privateConstKindsExt,
+  `Lean.declRangeExt, `Lean.auxRecExt, `Lean.sparseCasesOnExt, `Lean.noConfusionExt,
+  -- structures, instances, matches and coercions
+  `Lean.classExtension, `Lean.projectionFnInfoExt, `Lean.auxParentProjInfoExt, `Lean.structureExt,
+  `Lean.Meta.instanceExtension, `Lean.Meta.instanceExtension.moduleSummary,
+  `Lean.Meta.Match.Extension.extension, `Lean.Meta.matcherLikeExt, `Lean.Meta.sparseCasesOnInfoExt,
+  `Lean.Meta.coeExt, `Lean.Meta.coeDeclAttr, `reducibilityCore, `reducibilityExtra,
+  `Lean.ppNoDotAttr, `Lean.ppUsingAnonymousConstructorAttr,
+  -- compiled overrides
+  `Lean.externAttr, `Lean.Compiler.implementedByAttr, `Lean.Compiler.CSimp.ext]
+
+-- Lean 4.29 used one flat array. Later releases group oleans and IR.
+def dataArtifact (file : System.FilePath) : ImportArtifacts := by
+  first | exact ⟨#[#[file]]⟩ | exact ⟨#[file]⟩
+
+-- Discover the entire import closure without running extensions. Reimport
+-- each project module from a private data-only olean, without its IR,
+-- initializers, parser registrations or pretty-printer hooks.
+unsafe def importData (root : Name) : IO Environment := do
+  let env ← importModules #[{module := root}] {} (loadExts := false)
+  let core ← IO.FS.realPath ((← findSysroot) / "lib" / "lean")
+  let packages := (← IO.FS.realPath (← IO.currentDir)) / ".lake" / "packages"
+  IO.FS.withTempDir fun dir => do
+    let mut arts : NameMap ImportArtifacts := {}
+    for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
+      let path ← IO.FS.realPath (← findOLean mod)
+      if mod != root && (core.components.isPrefixOf path.components ||
+          packages.components.isPrefixOf path.components) then continue
+      let file := dir / s!"{arts.size}.olean"
+      let entries := data.entries.filter fun (ext, _) =>
+        dataExtensions.contains ((privateToUserName? ext).getD ext)
+      saveModuleData file mod { data with isModule := false, extraConstNames := #[], entries }
+      arts := arts.insert mod (dataArtifact file)
+    enableInitializersExecution
+    importModules env.header.imports {} (loadExts := true) (arts := arts)
+
 def runAction (env : Environment) (mod : Name) (mode : String) (ns : List Name) (includeTypeExpr : Bool := true) : IO Json := do
   let ctx : Core.Context := { fileName := "<query>", fileMap := default, maxHeartbeats := 0 }
   let action : MetaM Json := match mode, ns with
@@ -172,7 +212,7 @@ def runAction (env : Environment) (mod : Name) (mode : String) (ns : List Name) 
   let (data, _) ← (action.run' {} {}).toIO ctx {env}
   return data
 
-partial def serveLoop (cache : IO.Ref (Option (Name × Environment))) : IO Unit := do
+unsafe def serveLoop (cache : IO.Ref (Option (Name × Environment))) : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
   let line ← stdin.getLine
@@ -213,7 +253,7 @@ partial def serveLoop (cache : IO.Ref (Option (Name × Environment))) : IO Unit 
             if mod != root then throw <| .userError "worker module changed"
             pure env
           | none => do
-            let env ← importModules #[{module := mod}] {} (loadExts := true)
+            let env ← importData mod
             cache.set (some (mod, env))
             pure env
         let data ← runAction env mod op ns includeTypeExpr
@@ -229,7 +269,6 @@ end Inspect
 
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
-  enableInitializersExecution
   if args == ["--serve"] then
     Inspect.serveLoop (← IO.mkRef none)
     return
@@ -237,6 +276,6 @@ unsafe def main (args : List String) : IO Unit := do
   let nonce := (← (← IO.getStdin).getLine).trimAscii.toString
   let mod ← Inspect.parse root
   let ns ← args.mapM Inspect.parse
-  let env ← importModules #[{module := mod}] {} (loadExts := true)
+  let env ← Inspect.importData mod
   let data ← Inspect.runAction env mod mode ns true
   IO.println s!"query {nonce} {data.compress}"
