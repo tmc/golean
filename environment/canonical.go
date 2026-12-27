@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // NormalizeType collapses whitespace runs in a pretty-printed Lean type for
@@ -169,33 +170,26 @@ func canonicalizeValue(kind, val string, univMap map[string]string) string {
 func replaceIdentTokens(s string, repl map[string]string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		r := rune(s[i])
-		if isUnivIdentStart(r) {
-			j := i + 1
-			for j < len(s) && isUnivIdentPart(rune(s[j])) {
-				j++
-			}
-			tok := s[i:j]
-			if mapped, ok := repl[tok]; ok {
-				b.WriteString(mapped)
-			} else {
-				b.WriteString(tok)
-			}
-			i = j
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		if !unicode.IsLetter(r) && r != '_' {
+			b.WriteString(s[:size])
+			s = s[size:]
 			continue
 		}
-		b.WriteByte(s[i])
-		i++
+		end := strings.IndexFunc(s, func(r rune) bool {
+			return !(unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) ||
+				r == '_' || r == '.' || r == '\'')
+		})
+		if end < 0 {
+			end = len(s)
+		}
+		token := s[:end]
+		if name, ok := repl[token]; ok {
+			token = name
+		}
+		b.WriteString(token)
+		s = s[end:]
 	}
 	return b.String()
-}
-
-func isUnivIdentStart(r rune) bool {
-	return unicode.IsLetter(r) || r == '_'
-}
-
-func isUnivIdentPart(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.'
 }

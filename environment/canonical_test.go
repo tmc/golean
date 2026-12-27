@@ -89,3 +89,36 @@ func TestCanonicalTypeHash(t *testing.T) {
 		t.Fatal("accepted cyclic expression DAG")
 	}
 }
+
+func TestUnicodeUniverses(t *testing.T) {
+	hash := func(params []string, level, constant string) string {
+		t.Helper()
+		got, err := CanonicalTypeHash(params, []Node{
+			{Kind: "const", Value: constant + " [" + level + "]"},
+			{Kind: "sort", Value: level + "+1"},
+			{Kind: "app", Args: []int{0, 1}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := hash([]string{"u", "v"}, "u", "List")
+	for _, name := range []string{"α", "u₁", "α₂", "u'"} {
+		t.Run(name, func(t *testing.T) {
+			params := []string{name, "v"}
+			if hash(params, name, "List") != want {
+				t.Error("renaming the first universe changed the hash")
+			}
+			if hash(params, "v", "List") == want {
+				t.Error("different universe positions have the same hash")
+			}
+			if hash(params, name, "Array") == want {
+				t.Error("different constants have the same hash")
+			}
+		})
+	}
+	if hash([]string{"u₁", "u₂"}, "u₁", "List") == hash([]string{"u₁", "u₂"}, "u₂", "List") {
+		t.Error("distinct subscripted universes have the same hash")
+	}
+}
