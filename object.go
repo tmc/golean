@@ -2,6 +2,8 @@ package lean
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"sync/atomic"
 	"unicode/utf8"
 	"unsafe"
@@ -139,4 +141,49 @@ func String(o Object) string {
 	}
 	size := *(*uint64)(unsafe.Add(ptr(o), offsetStrSize)) // includes the NUL
 	return string(unsafe.Slice((*byte)(unsafe.Add(ptr(o), offsetStrData)), size-1))
+}
+
+// NewByteArray returns a new Lean ByteArray holding a copy of b, owned by
+// the caller.
+func NewByteArray(b []byte) (Object, error) {
+	n := uint64(len(b))
+	if liblean.AllocSarrayWouldOverflow(1, n) {
+		return 0, errors.New("lean: byte array size overflow")
+	}
+	o, err := liblean.AllocSarray(1, n, n)
+	if err != nil {
+		return 0, fmt.Errorf("lean: allocate byte array: %w", err)
+	}
+	if len(b) > 0 {
+		copy(unsafe.Slice(liblean.SarrayCptr(o), len(b)), b)
+	}
+	return o, nil
+}
+
+// ByteArray returns a copy of the Lean ByteArray o, which it borrows.
+// The caller must supply a live Lean object. ByteArray checks the tag,
+// element size and length before copying.
+func ByteArray(o Object) ([]byte, error) {
+	if o == 0 || IsScalar(o) {
+		return nil, errors.New("lean: byte array: not a heap object")
+	}
+	if tag := Tag(o); tag != TagScalarArray {
+		return nil, fmt.Errorf("lean: byte array: unexpected object tag %d", tag)
+	}
+	if elemSize := liblean.SarrayElemSize(o); elemSize != 1 {
+		return nil, fmt.Errorf("lean: byte array: unexpected element size %d", elemSize)
+	}
+	size := liblean.SarraySize(o)
+	if cap := liblean.SarrayCapacity(o); size > cap {
+		return nil, fmt.Errorf("lean: byte array: size %d exceeds capacity %d", size, cap)
+	}
+	if size > math.MaxInt {
+		return nil, fmt.Errorf("lean: byte array: size %d overflows int", size)
+	}
+	if size == 0 {
+		return []byte{}, nil
+	}
+	out := make([]byte, int(size))
+	copy(out, unsafe.Slice(liblean.SarrayCptr(o), int(size)))
+	return out, nil
 }
