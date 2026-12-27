@@ -34,8 +34,8 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/axioms.log"
-          go test -count=1 -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... | tee "$log"
-          for test in TestProjectionAxioms TestDataImport TestCompiledQueries TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
+          go test -count=1 -timeout 25m -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... | tee "$log"
+          for test in TestProjectionAxioms TestDataImport TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
             if ! grep -q "^--- PASS: $test " "$log"; then
               echo "$test did not run to completion" >&2
               exit 1
