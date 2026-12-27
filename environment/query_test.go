@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -58,4 +59,10 @@ func TestSummarize(t *testing.T) {
 			t.Errorf("accepted %q", names)
 		}
 	}
+}
+
+func ExampleAxiomPrelude() {
+	script := AxiomPrelude() + "\n#check GoLean.axioms\n"
+	fmt.Println(strings.HasPrefix(script, "import Lean"))
+	// Output: true
 }

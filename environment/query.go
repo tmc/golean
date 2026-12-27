@@ -163,3 +163,11 @@ func decode(data []byte, nonce string, v any) error {
 	}
 	return json.Unmarshal(found, v)
 }
+
+// AxiomPrelude returns Lean source for audit scripts. It imports Lean and
+// defines GoLean.dependencies and GoLean.axioms in MetaM. Both take a Name
+// and return an Array Name. Place any other imports before the prelude.
+// The walk reports dependencies, without deciding which axioms to trust.
+func AxiomPrelude() string {
+	return leanquery.Prelude
+}
