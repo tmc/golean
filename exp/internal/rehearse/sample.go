@@ -232,12 +232,37 @@ func canonicalPath(p string) string {
 	return filepath.Clean(abs)
 }
 
+// ValidLakeDir reports whether dir is empty or a clean, slash-separated
+// relative path suitable for a Lake root and a unified diff header.
+func ValidLakeDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if !fs.ValidPath(dir) || dir == "." || !filepath.IsLocal(dir) || strings.ContainsAny(dir, "\\:\x00\t\r\n\"") {
+		return false
+	}
+	for _, elem := range strings.Split(dir, "/") {
+		if strings.EqualFold(elem, ".git") || strings.EqualFold(elem, ".lake") {
+			return false
+		}
+	}
+	return true
+}
+
 // CopySampleTree copies regular files from srcDir to dstDir while excluding
-// .lake and .git directories, then writes dstDir/lean-toolchain pinned to
-// release. srcDir is never modified.
-func CopySampleTree(srcDir, dstDir, release string) error {
+// .lake and .git entries, then writes dstDir/lakeDir/lean-toolchain pinned to
+// release. It rejects symlinks and special files inside the sample instead
+// of silently dropping source inputs.
+func CopySampleTree(srcDir, dstDir, lakeDir, release string) error {
+	if !ValidLakeDir(lakeDir) {
+		return fmt.Errorf("copy sample tree: invalid Lake subdirectory %q", lakeDir)
+	}
 	if !IsExactRelease(release) {
 		return fmt.Errorf("copy sample tree: invalid release %q", release)
+	}
+	srcDir = canonicalPath(srcDir)
+	if isPathWithinRoot(dstDir, srcDir) {
+		return fmt.Errorf("copy sample tree: destination inside source")
 	}
 	if err := os.MkdirAll(dstDir, 0700); err != nil {
 		return fmt.Errorf("copy sample tree: mkdir %s: %w", dstDir, err)
@@ -253,14 +278,18 @@ func CopySampleTree(srcDir, dstDir, release string) error {
 		if rel == "." {
 			return nil
 		}
-		if d.IsDir() {
-			if d.Name() == ".lake" || d.Name() == ".git" {
+		// Linked Git worktrees use a .git file pointing into the original repo.
+		if d.Name() == ".lake" || d.Name() == ".git" {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if d.IsDir() {
 			return os.MkdirAll(filepath.Join(dstDir, rel), 0700)
 		}
 		if !d.Type().IsRegular() {
-			return nil
+			return fmt.Errorf("unsupported non-regular input %s", rel)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -272,7 +301,7 @@ func CopySampleTree(srcDir, dstDir, release string) error {
 		return fmt.Errorf("copy sample tree: %w", err)
 	}
 	pin := "leanprover/lean4:" + release + "\n"
-	if err := os.WriteFile(filepath.Join(dstDir, "lean-toolchain"), []byte(pin), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dstDir, lakeDir, "lean-toolchain"), []byte(pin), 0600); err != nil {
 		return fmt.Errorf("copy sample tree: write lean-toolchain: %w", err)
 	}
 	return nil
@@ -1265,6 +1294,8 @@ func runSampleAndDiffPhases(
 		}
 	}
 
+	sampleRoot := sampleDir
+	sampleDir = filepath.Join(sampleRoot, opts.SampleLakeDir)
 	comp := &SampleComparison{SampleDir: sampleDir}
 	info, err := os.Stat(sampleDir)
 	if err != nil || !info.IsDir() {
@@ -1348,11 +1379,13 @@ func runSampleAndDiffPhases(
 		Summary: fmt.Sprintf("trusted sample %s (%s; modules=%s)", sampleDir, trustReason, strings.Join(modules, ",")),
 	}
 
-	fromCopy := filepath.Join(tmpDir, "sample-from")
-	toCopy := filepath.Join(tmpDir, "sample-to")
+	fromRoot := filepath.Join(tmpDir, "sample-from")
+	toRoot := filepath.Join(tmpDir, "sample-to")
+	fromCopy := filepath.Join(fromRoot, opts.SampleLakeDir)
+	toCopy := filepath.Join(toRoot, opts.SampleLakeDir)
 
-	fromRun := runSampleSide(ctx, "from", sampleDir, fromCopy, modules, prof.From, fromTC)
-	toRun := runSampleSide(ctx, "to", sampleDir, toCopy, modules, prof.To, toTC)
+	fromRun := runSampleSide(ctx, "from", sampleRoot, fromRoot, opts.SampleLakeDir, modules, prof.From, fromTC)
+	toRun := runSampleSide(ctx, "to", sampleRoot, toRoot, opts.SampleLakeDir, modules, prof.To, toTC)
 
 	comp.From = &fromRun.result
 	comp.To = &toRun.result
@@ -1582,7 +1615,7 @@ type sampleSideRun struct {
 
 func runSampleSide(
 	ctx context.Context,
-	role, srcDir, dstDir string,
+	role, srcRoot, dstRoot, lakeDir string,
 	modules []string,
 	side ToolchainSide,
 	tc *toolchain.Toolchain,
@@ -1603,7 +1636,7 @@ func runSampleSide(
 		return out
 	}
 
-	if err := CopySampleTree(srcDir, dstDir, side.Label); err != nil {
+	if err := CopySampleTree(srcRoot, dstRoot, lakeDir, side.Label); err != nil {
 		out.result.Error = err.Error()
 		out.checks = append(out.checks, Check{
 			Name:    role + "_sample_copy",
@@ -1612,6 +1645,8 @@ func runSampleSide(
 		})
 		return out
 	}
+
+	dstDir := filepath.Join(dstRoot, lakeDir)
 
 	// 1. lake.Check
 	if err := lake.Check(ctx, *tc, dstDir); err != nil {

@@ -6,6 +6,8 @@
 //
 //	rehearse -from v4.36.0 -to v4.37.1 [-libgen /path/to/libgen] [flags]
 //
+//	rehearse -projects projects.json -trust-sample -to v4.37.1 [-libgen /path/to/libgen]
+//
 // Exit codes:
 //   - 0: no failed checks, no incomplete-coverage checks, and no missing
 //     prerequisites (allows passed, expected_change, and skipped checks).
@@ -61,6 +63,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, execu
 
 	var opts rehearse.Options
 	var mods moduleListFlag
+	projects := fs.String("projects", "", "JSON project list (requires -trust-sample and -to, reads each lean-toolchain)")
 	fs.StringVar(&opts.From, "from", "", "source Lean 4 release label (e.g. v4.36.0)")
 	fs.StringVar(&opts.To, "to", "", "target Lean 4 release label (e.g. v4.37.1)")
 	fs.StringVar(&opts.FromProfilePath, "from-profile", "", "optional explicit candidate profile JSON for -from")
@@ -73,10 +76,11 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, execu
 	fs.BoolVar(&opts.SkipNative, "skip-native", false, "skip Phase 3 native runtime and C comparison tests")
 	fs.BoolVar(&opts.SkipSample, "skip-sample", false, "skip Phases 4-5 sample checks and leandiff comparison")
 	fs.BoolVar(&opts.IncludeCandidate, "include-candidate", false, "list installed unembedded local elan candidates (never fetches)")
-	jsonOut := fs.Bool("json", false, "emit structured JSON report (golean.rehearse/v1)")
+	jsonOut := fs.Bool("json", false, "emit structured JSON report")
 	strict := fs.Bool("strict", false, "exit 1 on incomplete coverage or missing_prerequisite in addition to failed checks")
 
 	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: rehearse -projects projects.json -trust-sample -to <v4.x.y> [flags]")
 		fmt.Fprintln(stderr, "usage: rehearse -from <v4.x.y> -to <v4.x.y> [flags]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "exit codes:")
@@ -99,6 +103,9 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, execu
 		return 2
 	}
 	opts.SampleModules = mods
+	if *projects != "" {
+		return runProjects(ctx, *projects, opts, *strict, *jsonOut, stdout, stderr, execute)
+	}
 
 	rep, err := execute(ctx, opts)
 	if err != nil {

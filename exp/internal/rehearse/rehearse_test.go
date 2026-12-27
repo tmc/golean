@@ -1168,7 +1168,7 @@ func TestIsTrustedSampleAndCopySampleTree(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "copy")
-	if err := CopySampleTree(src, dst, "v4.37.1"); err != nil {
+	if err := CopySampleTree(src, dst, "", "v4.37.1"); err != nil {
 		t.Fatalf("CopySampleTree: %v", err)
 	}
 	gotPin, err := os.ReadFile(filepath.Join(dst, "lean-toolchain"))
@@ -1191,8 +1191,30 @@ func TestIsTrustedSampleAndCopySampleTree(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dst, ".git")); !os.IsNotExist(err) {
 		t.Fatal(".git should not be copied")
 	}
-	if err := CopySampleTree(src, filepath.Join(t.TempDir(), "bad"), "not-a-release"); err == nil {
+	if err := CopySampleTree(src, filepath.Join(t.TempDir(), "bad"), "", "not-a-release"); err == nil {
 		t.Fatal("CopySampleTree accepted invalid release")
+	}
+}
+
+func TestCopySampleIsolation(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, ".git"), []byte("gitdir: /checkout/worktrees/test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopySampleTree(src, dst, "", "v4.37.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("copied worktree link: %v", err)
+	}
+	if err := CopySampleTree(src, src, "", "v4.37.1"); err == nil {
+		t.Fatal("accepted destination inside source")
+	}
+	if err := os.Symlink("missing.lean", filepath.Join(src, "Test.lean")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopySampleTree(src, dst, "", "v4.37.1"); err == nil || !strings.Contains(err.Error(), "Test.lean") {
+		t.Fatalf("expected unsupported symlink error, got %v", err)
 	}
 }
 

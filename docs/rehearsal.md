@@ -79,6 +79,65 @@ GOWORK=off go run ./exp/cmd/rehearse \
   -trust-sample
 ```
 
+## Rehearsing several Lake projects
+
+Use `-projects` to check each project's current pin against one target.
+Each `path` names the root to copy, relative to the JSON file unless
+absolute. By default that root is a Lake project. For a nested project,
+set `lakeDir` to its slash-separated subdirectory inside the copied root.
+This lets a project such as `proof` read `../testdata/tree-math.json`
+from its own copy. Absolute paths, `..`, and symlinks inside the snapshot
+are rejected for `lakeDir`. Name every module required by the full
+leanvet audit. The optional `from` field asserts the current release.
+
+```json
+{
+  "projects": [
+    {"name": "demo", "path": "examples/hello", "modules": ["Hello"]},
+    {"name": "client", "path": "../client", "lakeDir": "lean", "from": "v4.36.0",
+     "modules": ["Client.Core", "Client"]}
+  ]
+}
+```
+
+Review all paths, Lake files, and dependencies before passing
+`-trust-sample`. The flag authorizes builds of **every** listed project.
+Builds can execute code and fetch dependencies with your permissions.
+The runner takes a fresh copy of regular project files for each project,
+excluding `.git` and `.lake`, then builds two independent copies. Use
+self-contained snapshot roots without symlinks or dependencies outside
+the copied tree.
+
+```sh
+GOWORK=off go run ./exp/cmd/rehearse -projects projects.json \
+  -trust-sample -to v4.37.1 -libgen /path/to/libgen -json > report.json
+```
+
+The `golean.rehearse.projects/v1` report preserves configuration order.
+`affected` lists the names of projects with failures or missing evidence.
+Each entry in `projects` includes its configured modules, verdict, and
+either a setup diagnostic or the full single-project report. Inspect
+`report.declDiff.regressions` and `report.declDiff.incompleteCoverage` for
+declaration and module names. A failed build can leave the entire project's
+module set unverified. The runner continues to the next project. A failure
+takes precedence over incomplete coverage for the aggregate exit code.
+
+A successful project with a changed release, verified target native tests,
+and declaration evidence for every module can include `pinPatch`. This
+unified diff changes only the one-line, newline-terminated
+`leanprover/lean4:v4.x.y` pin. The runner never applies patches. Review
+each proposal in its snapshot root. The patch path includes `lakeDir`. For example, to check applicability
+without changing any files, run from the directory containing `report.json`:
+
+```sh
+jq -er '.projects[] | select(.project.name == "client") | .pinPatch // empty' report.json |
+  git -C ../client apply --check -
+```
+
+`-skip-native` allows a partial rehearsal and suppresses all patches.
+`-from`, `-from-profile`, `-sample`, `-mod`, and `-skip-sample` apply only
+to single-project runs.
+
 ## Reading the Report
 
 Each check is classified into one of six statuses:
@@ -104,4 +163,4 @@ Install the releases used by the tests locally and select a trusted libgen
 checkout. Run from the GoLean checkout.
 
     GOLEAN_TEST_REHEARSE=1 GOLEAN_TEST_LIBGEN=/path/to/libgen GOWORK=off \
-      go test -timeout 20m -count=1 ./exp/internal/rehearse
+      go test -timeout 20m -count=1 ./exp/internal/rehearse ./exp/cmd/rehearse

@@ -59,6 +59,9 @@ type Options struct {
 	// .git) into isolated scratch directories for Phases 4 and 5. Empty defaults
 	// to examples/hello inside RepoRoot.
 	SampleDir string
+	// SampleLakeDir names an optional Lake subdirectory under SampleDir.
+	// Builds use this directory while copying the whole SampleDir tree.
+	SampleLakeDir string
 	// SampleModules lists Lean modules to build and inspect in SampleDir.
 	// Empty defaults to ["Hello"] for examples/hello, or auto-discovers
 	// [[lean_lib]] entries from lakefile.toml.
@@ -257,6 +260,10 @@ func FinalizeReport(r *Report) {
 func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	if !ValidLakeDir(opts.SampleLakeDir) {
+		return nil, fmt.Errorf("rehearse: invalid Lake subdirectory %q", opts.SampleLakeDir)
 	}
 
 	// Infer From / To labels from explicit profile files when omitted.
