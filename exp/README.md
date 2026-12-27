@@ -61,3 +61,5 @@ Use `-strict` to fail on incomplete evidence. Dependencies outside the
 captured modules can leave a comparison incomplete even when statement
 hashes match. The optional reference tests read `modules-before.jsonl` and
 `modules-after.jsonl` from `GOLEAN_TEST_DIFF_REFERENCE`.
+
+See [declaration indexes and verification manifests](../docs/verification.md) for offline lookups and fresh comparisons with reviewed snapshots.

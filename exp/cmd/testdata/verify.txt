@@ -1,0 +1,43 @@
+echo leanprover/lean4:$RELEASE
+cp stdout lean-toolchain
+lake build Fix
+verify -update Fix
+cp golean.json original.json
+verify
+stdout 'matched'
+leanindex -index golean.json refs quantity
+stdout 'stable'
+leanindex -index golean.json deps stable
+stdout 'quantity'
+leanindex -index golean.json lookup stable
+stdout 'canonicalTypeHash'
+! leanindex -index golean.json lookup absent
+stderr 'not indexed'
+
+# Changing a definition leaves stable's statement intact.
+cp changed Fix.lean
+lake build Fix
+! verify
+stderr 'quantity body changed'
+! stderr 'stable statement changed'
+cmp golean.json original.json
+
+# Updating must not bless a placeholder proof.
+cp unfinished Fix.lean
+lake build Fix
+! verify -update
+stderr 'sorryAx'
+cmp golean.json original.json
+-- lakefile.toml --
+name = "fixture"
+[[lean_lib]]
+name = "Fix"
+-- Fix.lean --
+def quantity : Nat := 1
+theorem stable : quantity = quantity := rfl
+-- changed --
+def quantity : Nat := 2
+theorem stable : quantity = quantity := rfl
+-- unfinished --
+def quantity : Nat := 2
+theorem stable : quantity = quantity := by sorry

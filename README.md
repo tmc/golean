@@ -10,6 +10,8 @@ Go libraries and tools for working with [Lean 4](https://lean-lang.org).
 | Check unsaved Lean source with the language server | [editor](editor) |
 | Call compiled Lean functions from Go without cgo | [lean](doc.go), [liblean](liblean) |
 
+See [verification manifests and offline indexes](docs/verification.md) and
+[upgrade rehearsals](docs/rehearsal.md) for checking a project across changes.
 See [experimental vet tools](exp/README.md) for source previews, compiled axiom checks and Go bridge checks.
 
 **Experimental.** Use trusted projects and toolchains. Lake can run project
@@ -136,6 +138,8 @@ compiler IR for UInt8, UInt16, UInt32, UInt64, Bool, String, ByteArray and
 `Option UInt64`. Byte arrays are copied to and from Go byte slices. A nil
 `*uint64` represents `none`. Bind also accepts nontrivial structures with
 supported scalar fields when their constructor layout is known.
+[Arrays and fallible results](docs/bind-types.md) describes supported
+`Array UInt64`, `Array String` and `Except String` signatures.
 
 Use simple module names with ASCII letters and digits. Build the shared library and
 regenerate the Go file from the same source. Open checks the runtime, but
