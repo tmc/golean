@@ -1,6 +1,14 @@
 # Release notes
 
-## v0.1.0 (proposed)
+## v0.1.1 (proposed)
+
+In v0.1.0, a project's own pretty-printer hooks or initializers could
+change the axioms reported by a query, including hiding `sorryAx`.
+Queries and sessions now load project modules as data without running
+those hooks. Types that use project notation may print differently.
+The exact and canonical statement hashes stay the same.
+
+## v0.1.0
 
 The CLI lists declarations, queries dependencies and summarizes multiple
 declarations and their axioms with one import. Queries and editor sessions
