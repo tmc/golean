@@ -36,6 +36,8 @@ func CanonicalTypeHash(universes []string, nodes []Node) (string, error) {
 	return hashExpr(universes, nodes, true)
 }
 
+var levelQuotes = strings.NewReplacer("«", "", "»", "")
+
 func hashExpr(universes []string, nodes []Node, canonical bool) (string, error) {
 	if len(nodes) == 0 {
 		return "", fmt.Errorf("empty expression nodes")
@@ -99,7 +101,19 @@ func hashExpr(universes []string, nodes []Node, canonical bool) (string, error) 
 
 		val := n.Value
 		if canonical {
-			val = canonicalizeValue(n.Kind, n.Value, univMap)
+			if n.CanonicalLevels != "" && (n.Kind == "sort" || n.Kind == "const") {
+				// Lean quotes generated $u0, $u1, ... identifiers. Preserve
+				// the v1 spelling for closed levels with positional parameters.
+				val = levelQuotes.Replace(n.CanonicalLevels)
+				if n.Kind == "const" {
+					if n.Constant == "" {
+						return 0, fmt.Errorf("missing constant name at node %d", idx)
+					}
+					val = n.Constant + " " + val
+				}
+			} else {
+				val = canonicalizeValue(n.Kind, n.Value, univMap)
+			}
 		}
 		id := len(ordered)
 		ordered = append(ordered, canonNode{kind: n.Kind, value: val, args: args})

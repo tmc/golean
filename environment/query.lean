@@ -28,7 +28,7 @@ def constantKind : ConstantInfo → String
   | .recInfo _ => "recursor"
 
 -- Postorder numbering preserves sharing in large proof terms.
-partial def nodes (e : Expr) : Array Json :=
+partial def nodes (params : List Name) (e : Expr) : Array Json :=
   let (_, (_, rows)) := (visit e).run ({}, #[])
   rows
 where
@@ -36,12 +36,19 @@ where
     if let some i := (← get).1[e]? then return i
     let node (k : String) (v : String) (args : Array Nat := #[]) :=
       Json.mkObj [("kind", toJson k), ("value", toJson v), ("args", toJson args)]
+    -- Instantiate actual Level.param nodes before printing. A quoted name
+    -- may itself contain spaces, brackets, or the name of a universe.
+    let rename := fun (l : Level) => l.instantiateParams params
+      ((List.range params.length).map fun i => Level.param (.mkSimple s!"$u{i}"))
+    let levels := fun (s : String) => ("canonicalLevels", toJson s)
     let row ← match e with
       | .bvar i => pure (node "bvar" (toString i))
       | .fvar id => pure (node "fvar" id.name.toString)
       | .mvar id => pure (node "mvar" id.name.toString)
-      | .sort l => pure (node "sort" (toString l))
-      | .const n ls => pure (node "const" s!"{n} {ls}")
+      | .sort l => pure (Json.mkObj [("kind", toJson "sort"), ("value", toJson (toString l)),
+          ("args", Json.arr #[]), levels (toString (rename l))])
+      | .const n ls => pure (Json.mkObj [("kind", toJson "const"), ("value", toJson s!"{n} {ls}"),
+          ("args", Json.arr #[]), ("constant", toJson n.toString), levels (toString (ls.map rename))])
       | .app f x => do pure (node "app" "" #[← visit f, ← visit x])
       | .lam n t b bi => do pure (node "lambda" s!"{binderString bi} {n}" #[← visit t, ← visit b])
       | .forallE n t b bi => do pure (node "forall" s!"{binderString bi} {n}" #[← visit t, ← visit b])
@@ -87,7 +94,7 @@ def inspectOne (env : Environment) (n : Name) (includeTypeExpr : Bool) : MetaM J
       if dci.isUnsafe then unsafeDeps := unsafeDeps.push dep
     if isExtern env dep then externDeps := externDeps.push dep
     if (Compiler.getImplementedBy? env dep).isSome then implByDeps := implByDeps.push dep
-  let typeExprJson := if includeTypeExpr then toJson (nodes ci.type) else Json.null
+  let typeExprJson := if includeTypeExpr then toJson (nodes ci.levelParams ci.type) else Json.null
   return Json.mkObj [
     ("name", toJson n.toString),
     ("module", toJson (owner env n).toString),
@@ -122,7 +129,7 @@ def query (env : Environment) (root n : Name) : MetaM Json := do
     ("name", toJson n.toString), ("module", toJson (owner env n).toString),
     ("kind", toJson (constantKind ci)), ("type", toJson (toString (← ppExpr ci.type))),
     ("universes", toJson (ci.levelParams.map toString)),
-    ("typeExpr", toJson (nodes ci.type)), ("body", toJson (body.map nodes)),
+    ("typeExpr", toJson (nodes ci.levelParams ci.type)), ("body", toJson (body.map (nodes ci.levelParams))),
     ("typeUses", toJson (names ci.type.getUsedConstants)),
     ("bodyUses", toJson (names (body.map (·.getUsedConstants) |>.getD #[]))),
     ("users", toJson (names users)), ("axioms", toJson (names ax)),

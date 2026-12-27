@@ -26,6 +26,12 @@ func TestInspectEndToEnd(t *testing.T) {
 		Files: map[string]string{
 			"Demo.lean": `def helper (n : Nat) : Nat := n + 0
 
+def «foo u».{u} (α : Type u) := α
+def «foo v».{v} (α : Type v) := α
+def quotedA.{u} (α : Type u) : «foo u» α → α := id
+def quotedB.{v} (α : Type v) : «foo v» α → α := id
+def quotedC.{«a b»} (α : Type «a b») : «foo u» α → α := id
+
 axiom myForeignAxiom : Prop
 axiom myForeignWitness : myForeignAxiom
 
@@ -76,6 +82,10 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 		if _, ok := byName[want]; !ok {
 			t.Fatalf("missing inspected declaration %q", want)
 		}
+	}
+	a, b, c := byName["quotedA"], byName["quotedB"], byName["quotedC"]
+	if a.CanonicalTypeHash == "" || b.CanonicalTypeHash == "" || a.CanonicalTypeHash == b.CanonicalTypeHash || a.CanonicalTypeHash != c.CanonicalTypeHash || a.ExactTypeHash == c.ExactTypeHash {
+		t.Fatal("quoted constants or universe parameters lost their identity")
 	}
 	clean := byName["clean_thm"]
 	alpha := byName["alpha_thm"]

@@ -30,6 +30,11 @@ type Node struct {
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
 	Args  []int  `json:"args"`
+	// Constant is the name alone, independent of the printed levels in Value.
+	Constant string `json:"constant,omitempty"`
+	// CanonicalLevels holds the sort level or constant levels after positional
+	// universe substitution by Lean. Value retains the original spelling.
+	CanonicalLevels string `json:"canonicalLevels,omitempty"`
 }
 
 // Declaration describes one constant. TypeUses and BodyUses are direct
