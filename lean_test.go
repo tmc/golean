@@ -113,6 +113,9 @@ var errSkip = errors.New("lean toolchain not on PATH")
 
 func need(t testing.TB) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("short: builds the native Lean probe")
+	}
 	if err := setup(); err == errSkip {
 		t.Skip(err)
 	} else if err != nil {

@@ -1,3 +1,4 @@
+[short] skip 'uses an installed Lean toolchain'
 [!lean:v4.36.0] skip 'Lean v4.36.0 is not installed'
 golean exec v4.36.0 leanexport --help
 stdout '"name":"lean4export"'

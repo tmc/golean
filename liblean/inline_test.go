@@ -140,6 +140,9 @@ var errNoLean = fmt.Errorf("lean toolchain not on PATH")
 // TestInline checks each translated inline function against lean.h's C
 // on random and boundary inputs.
 func TestInline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short: compiles the C comparison library")
+	}
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("cc not on PATH")
 	}

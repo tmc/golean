@@ -13,6 +13,9 @@ import (
 // TestIncHeader compares Go to the inline C operation in the selected header.
 // Use a pinned, aligned synthetic header. Neither side allocates a Lean value.
 func TestIncHeader(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short: compiles the C header oracle")
+	}
 	prefix, err := exec.Command("lean", "--print-prefix").Output()
 	if err != nil {
 		t.Fatal(err)

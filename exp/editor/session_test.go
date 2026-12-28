@@ -60,6 +60,9 @@ func TestHomeReads(t *testing.T) {
 }
 
 func TestLakeServe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short: starts a Lake language server")
+	}
 	sandbox(t)
 	ws := t.TempDir()
 	// Use the repo's pinned lean-toolchain so toolchain.Subprocess succeeds.

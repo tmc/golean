@@ -4,6 +4,7 @@ stderr 'unsupported Lean release v4.34.0'
 stderr 'unsupported Lean release v4.34.0'
 ! golean bind . SC.Hierarchy main
 stderr 'unsupported Lean release v4.34.0'
+[short] skip 'uses an installed Lean toolchain'
 [!lean:v4.34.0] skip 'Lean v4.34.0 is not installed'
 golean doctor .
 stdout '"lake":"revision matched"'
