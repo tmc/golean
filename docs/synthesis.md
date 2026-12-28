@@ -126,6 +126,31 @@ brings the candidate module into scope, even indirectly, is rejected.
 The kernel compares the two types by definitional equality. A transparent
 definition can make them equal even if their structural IDs differ.
 
+The expected term must type-check in the original import environment.
+For example, elaborating this inline expression can generate a new Lean
+helper declaration that is absent from those imports.
+
+```lean
+match (some true : Option Bool) with | some b => b = true | none => False
+```
+
+In that case `MatchProposition` returns an error and a zero `Match`. Treat
+the comparison as unavailable. A genuine type mismatch returns
+`DefEq == false` with a nil error and both statement IDs.
+
+To compare this predicate, define it in a trusted module such as `Base`
+that the theorem module imports.
+
+```lean
+def ViaMatch (x : Option Bool) : Prop :=
+  match x with
+  | some b => b = true
+  | none => False
+```
+
+Rebuild both modules, include `Base` in `Imports`, and set `Expected` to
+`ViaMatch (some true)`. Keep the predicate independent of the candidate.
+
 The comparison does not replay the proof. A theorem proved with `sorry`
 can match. Check `m.Axioms` against your policy, including rejection of
 `sorryAx`, and compare `m.Modules` and `m.Provenance` against independent

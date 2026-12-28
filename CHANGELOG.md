@@ -32,7 +32,9 @@ responsible for checking the intended statement and build inputs.
   candidate terms against a fixed environment.
 - Compare a compiled monomorphic theorem with an independently elaborated
   proposition using [MatchProposition](docs/synthesis.md#compare-a-theorem-with-an-independent-proposition).
-  A matching type can still have a proof that depends on `sorryAx`.
+  Expected terms that require fresh auxiliary declarations, such as some
+  inline matches, return an error. A matching type can still have a proof
+  that depends on `sorryAx`.
 - Fork tactic states, test candidate lemmas and replay proof traces.
   [golean-mcp](exp/cmd/golean-mcp) exposes these tools over stdio. Use
   only trusted clients and projects. Tactics can execute project code.

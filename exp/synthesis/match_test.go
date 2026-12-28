@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,10 +53,17 @@ func TestMatchProposition(t *testing.T) {
 	files := map[string]string{
 		"lean-toolchain": "leanprover/lean4:" + release + "\n",
 		"lakefile.toml":  "name = \"demo\"\n[[lean_lib]]\nname = \"Base\"\n[[lean_lib]]\nname = \"Demo\"\n[[lean_lib]]\nname = \"Indirect\"\n",
-		"Base.lean":      "def Goal : Prop := True\ntheorem imported : True := trivial\n",
+		"Base.lean": `def Goal : Prop := True
+theorem imported : True := trivial
+def ViaMatch (x : Option Bool) : Prop :=
+  match x with
+  | some b => b = true
+  | none => False
+`,
 		"Demo.lean": `import Base
 initialize IO.FS.writeFile "candidate-ran" "yes"
 theorem correct : Goal := trivial
+theorem branch : ViaMatch (some true) := rfl
 theorem unrelated : 1 = 1 := rfl
 axiom bad : False
 theorem depends : False := bad
@@ -88,6 +96,8 @@ def privateGoal : Prop := True
 	}{
 		{"definition", "correct", "True", "", true, false, ""},
 		{"same", "correct", "Goal", "Base", true, true, ""},
+		{"inline match", "branch", "match (some true : Option Bool) with | some b => b = true | none => False", "Base", false, false, "fresh auxiliary"},
+		{"imported match", "branch", "ViaMatch (some true)", "Base", true, true, ""},
 		{"false", "correct", "False", "", false, false, ""},
 		{"irrelevant", "unrelated", "True", "Base", false, false, ""},
 		{"axiom dependency", "depends", "False", "", true, true, ""},
@@ -107,7 +117,7 @@ def privateGoal : Prop := True
 			}
 			got, err := MatchProposition(ctx, root, q)
 			if tt.failure != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.failure) || got.DefEq || got.StatementID != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.failure) || !reflect.DeepEqual(got, Match{}) {
 					t.Fatalf("got %+v, %v", got, err)
 				}
 				return

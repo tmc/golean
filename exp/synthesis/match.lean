@@ -16,7 +16,13 @@ def proposition (env : Environment) (text : String) : IO Expr := do
   let (e, state) ← ((action.run' {}).run' {}).toIO ctx {env}
   if state.messages.hasErrors || e.hasMVar || e.hasFVar || e.hasSorry then
     throw <| .userError "expected a closed proposition without errors or placeholders"
-  let .ok ty := Kernel.check env {} e | throw <| .userError "ill-typed expected proposition"
+  -- Elaboration can introduce helpers for a match. Never resolve those
+  -- names against the candidate or extend the trusted import environment.
+  let .ok ty := Kernel.check env {} e | do
+    for n in e.getUsedConstants do
+      if (env.find? n).isNone && (state.env.find? n).isSome then
+        throw <| .userError s!"expected proposition uses fresh auxiliary {n}; define it in a trusted import"
+    throw <| .userError "ill-typed expected proposition"
   unless (Kernel.isDefEq env {} ty (mkSort .zero)).toOption == some true do
     throw <| .userError "expected a proposition"
   return e

@@ -42,6 +42,7 @@ jobs:
           required=(
             TestCheckExport TestLeanchecker TestNanoda
             TestProjectionAxioms TestCorpusRoundTrip TestMatchProposition TestDataImport
+            TestMatchProposition/inline_match TestMatchProposition/imported_match
             TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
             TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms
             TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce

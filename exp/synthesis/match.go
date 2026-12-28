@@ -43,6 +43,10 @@ type Match struct {
 // returns DefEq false and no error. It neither replays the proof nor applies
 // an axiom policy. A theorem using sorry can match.
 //
+// Expected must type-check using the original imports alone. If elaborating
+// an inline match introduces a fresh auxiliary declaration, the check returns
+// an error and a zero Match. Define the predicate in a trusted import instead.
+//
 // Use a trusted, freshly built Lake project with a pinned lean-toolchain.
 // Lake, Imports and Expected can execute code. All compiled modules outside
 // the toolchain must reside under the project root. Serialize builds with
