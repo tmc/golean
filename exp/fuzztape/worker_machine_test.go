@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,11 +30,15 @@ func TestWorkerLifecycleModelMachine(t *testing.T) {
 }
 
 func TestWorkerLifecycleLiveLean4371(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+	}
+
 	ctx := t.Context()
 	templateDir := t.TempDir()
 	tc, err := expft.BuildLeanFixture(ctx, templateDir, "v4.37.1")
 	if err != nil {
-		t.Skipf("Lean v4.37.1 fixture unavailable: %v", err)
+		t.Fatalf("Lean v4.37.1 fixture unavailable: %v", err)
 	}
 
 	t.Run("FullLifecycleAll12OpsAnd4Invariants", func(t *testing.T) {
@@ -204,10 +209,13 @@ func TestWorkerSeededFaultShrinkAndReplay(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("LiveProofstateSessionAllowStaleRestore", func(t *testing.T) {
+		if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+			t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+		}
 		fixtureDir := t.TempDir()
 		tc, err := expft.BuildLeanFixture(ctx, fixtureDir, "v4.37.1")
 		if err != nil {
-			t.Skipf("Lean v4.37.1 fixture unavailable: %v", err)
+			t.Fatalf("Lean v4.37.1 fixture unavailable: %v", err)
 		}
 
 		// Reusable warm live proofstate.Session wrapper with toggleable AllowStaleRestore fault.

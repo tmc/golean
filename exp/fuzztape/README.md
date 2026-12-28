@@ -13,11 +13,12 @@ The module resolves both dependencies from local source.
 
 ## Commands
 
-Run vet and the full live Lean 4.37.1 + model harness:
+The default runs the model, shrinking and refutation tests. Select Lean 4.37.1 to add live workers and proof controls.
 
 ```sh
 GOWORK=off go vet -C exp/fuzztape ./...
-GOWORK=off go test -C exp/fuzztape -v -count=1 ./...
+GOWORK=off go test -C exp/fuzztape ./...
+GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test -C exp/fuzztape -v -count=1 ./...
 ```
 
 Run individual suites:

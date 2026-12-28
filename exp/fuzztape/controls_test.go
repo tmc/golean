@@ -138,11 +138,45 @@ func TestPairedControlsSuite(t *testing.T) {
 		"exact bitwise AND mapping vs swapped bitwise OR shrunk & replayed via fuzztape")
 	report.TraceArtifacts = append(report.TraceArtifacts, mapMutOut.Trace)
 
+	// Timeouts and evaluator errors must be inconclusive.
+	checkInconclusive := func(name string, wantClass challenge.FailureClass, r challenge.Result) {
+		t.Helper()
+		if err := r.Validate(); err != nil {
+			t.Fatalf("%s invalid result: %v", name, err)
+		}
+		if r.Status != challenge.StatusInconclusive || r.FailureClass != wantClass {
+			t.Fatalf("%s soundness violation: got status=%q class=%q, want inconclusive/%q", name, r.Status, r.FailureClass, wantClass)
+		}
+		report.InconclusiveRuns++
+		report.InconclusiveChecks = append(report.InconclusiveChecks, r)
+	}
+
+	// Expired deadline timeout check.
+	timeoutRes := challenge.VerifyTimeoutInconclusive(ctx)
+	checkInconclusive("expired_deadline_timeout", challenge.FailureTimeout, timeoutRes)
+
+	// Evaluator error check.
+	evalErrRes := challenge.CheckMapping(
+		func(a, b uint32) (uint32, error) { return a & b, nil },
+		func(a, b uint32) (uint32, error) { return 0, errors.New("evaluator transport fault") },
+		[][2]uint32{{1, 2}},
+		ctx,
+	)
+	checkInconclusive("evaluator_error", challenge.FailureEvalError, evalErrRes)
+
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		if len(report.Controls) != 3 || report.FalseAlarms != 0 || report.UndetectedMutations != 0 || report.ReplayFailures != 0 {
+			t.Fatalf("model controls: %+v", report)
+		}
+		t.Log("set GOLEAN_TEST_RELEASE=v4.37.1 for live controls")
+		return
+	}
+
 	// 4 & 5. Live Lean 4.37.1 controls: stale worker result vs fresh control, and sorry proof vs real kernel-verified proof.
 	fixtureDir := t.TempDir()
 	tc, err := expft.BuildLeanFixture(ctx, fixtureDir, "v4.37.1")
 	if err != nil {
-		t.Skipf("Lean v4.37.1 fixture unavailable for live controls: %v", err)
+		t.Fatalf("Lean v4.37.1 fixture unavailable for live controls: %v", err)
 	}
 
 	sess, err := proofstate.Open(ctx, fixtureDir, proofstate.OpenOptions{
@@ -205,7 +239,7 @@ func TestPairedControlsSuite(t *testing.T) {
 	recordPair("sorry_live_lean", challenge.FailureSorry, sorryCleanRes, sorryMutRes, sorryReplayOK,
 		"live Lean 4.37.1 kernel-verified proof vs direct & transitive sorry proof")
 
-	// 6c. Live Lean 4.37.1 timeout/cancellation mapped to StatusInconclusive.
+	// Live Lean 4.37.1 timeout/cancellation mapped to StatusInconclusive.
 	// Run before editing Demo.lean so the session stays fresh and needs no rebuild.
 	slowSt, err := sess.StartGoal(ctx, "slowTree 20 0 = 0")
 	if err != nil {
@@ -246,33 +280,7 @@ func TestPairedControlsSuite(t *testing.T) {
 	recordPair("stale_result_live_lean", challenge.FailureStaleResult, freshControlRes, staleMutRes, staleReplayOK,
 		"live Lean 4.37.1 fresh VerifyReplay vs post-edit stale worker handle (ErrInputsChanged)")
 
-	// 6. Timeout / evaluator error -> MUST report StatusInconclusive (never false refutation or false pass).
-	checkInconclusive := func(name string, wantClass challenge.FailureClass, r challenge.Result) {
-		t.Helper()
-		if err := r.Validate(); err != nil {
-			t.Fatalf("%s invalid result: %v", name, err)
-		}
-		if r.Status != challenge.StatusInconclusive || r.FailureClass != wantClass {
-			t.Fatalf("%s soundness violation: got status=%q class=%q, want inconclusive/%q", name, r.Status, r.FailureClass, wantClass)
-		}
-		report.InconclusiveRuns++
-		report.InconclusiveChecks = append(report.InconclusiveChecks, r)
-	}
-
-	// 6a. Expired deadline timeout check.
-	timeoutRes := challenge.VerifyTimeoutInconclusive(ctx)
-	checkInconclusive("expired_deadline_timeout", challenge.FailureTimeout, timeoutRes)
-
-	// 6b. Evaluator error check.
-	evalErrRes := challenge.CheckMapping(
-		func(a, b uint32) (uint32, error) { return a & b, nil },
-		func(a, b uint32) (uint32, error) { return 0, errors.New("evaluator transport fault") },
-		[][2]uint32{{1, 2}},
-		ctx,
-	)
-	checkInconclusive("evaluator_error", challenge.FailureEvalError, evalErrRes)
-
-	// 6c. Record the live Lean 4.37.1 timeout/cancellation as StatusInconclusive.
+	// Record the live Lean 4.37.1 timeout/cancellation as StatusInconclusive.
 	liveTimeoutRes := challenge.CheckKernelPolicy("timeout", nil, false, false, policy)
 	liveTimeoutRes.Name = "live_lean_timeout"
 	liveTimeoutRes.Diagnostics = liveTimeoutErr.Error()
