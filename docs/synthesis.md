@@ -98,3 +98,37 @@ before the closing check or establish that a build came from its sources.
 The stdio protocol is an agent integration point. It accepts structured
 terms only, with no source evaluation or network listener. Lake can run
 code with your permissions. This is not a sandbox.
+
+## Compare a theorem with an independent proposition
+
+Use `MatchProposition` on a freshly built, trusted Lake project when the
+caller knows what a monomorphic theorem should say. Supply the expected
+Lean term independently of the theorem under review.
+
+```go
+m, err := synthesis.MatchProposition(ctx, dir, synthesis.Proposition{
+    Module:   "Demo",
+    Theorem:  "Demo.addZero",
+    Imports:  []string{"Init"},
+    Expected: "∀ n : Nat, n + 0 = n",
+})
+if err != nil {
+    return err
+}
+if !m.DefEq {
+    return errors.New("unexpected theorem statement")
+}
+```
+
+The expected term is elaborated with the specified imports (default
+`Init`). They must be dependencies of the theorem module. An import that
+brings the candidate module into scope, even indirectly, is rejected.
+The kernel compares the two types by definitional equality. A transparent
+definition can make them equal even if their structural IDs differ.
+
+The comparison does not replay the proof. A theorem proved with `sorry`
+can match. Check `m.Axioms` against your policy, including rejection of
+`sorryAx`, and compare `m.Modules` and `m.Provenance` against independent
+pins. The project snapshot excludes external sibling dependencies.
+Keep builds separate from checks. Lake, trusted imports and the expected
+term can run code with your permissions.

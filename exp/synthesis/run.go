@@ -20,6 +20,9 @@ import (
 	"github.com/tmc/golean/worker"
 )
 
+//go:embed encode.lean
+var encoder string
+
 //go:embed corpus.lean
 var script string
 
@@ -73,14 +76,15 @@ type Result struct {
 }
 
 type request struct {
-	Modules  []string `json:"modules"`
-	Bodies   bool     `json:"bodies"`
-	Internal bool     `json:"internal"`
+	Match    *Proposition `json:"match,omitempty"`
+	Modules  []string     `json:"modules"`
+	Bodies   bool         `json:"bodies"`
+	Internal bool         `json:"internal"`
 }
 
 // run spools one line per declaration to a private file, so a large corpus
 // is never held in memory. Only completed, stable runs reach consume.
-func run(ctx context.Context, dir string, req request, consume func(*json.Decoder, Provenance, int) error) error {
+func run(ctx context.Context, dir string, req request, consume func(*json.Decoder, project, int) error) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Minute)
@@ -103,7 +107,12 @@ func run(ctx context.Context, dir string, req request, consume func(*json.Decode
 
 	main := filepath.Join(tmp, "Corpus.lean")
 	path := filepath.Join(tmp, "rows.jsonl")
-	if err := os.WriteFile(main, source, 0600); err != nil {
+	program := source
+	if req.Match != nil {
+		program = []byte(leanquery.Prelude + encoder + matcher)
+		proj.provenance.Script = fmt.Sprintf("%x", sha256.Sum256(program))
+	}
+	if err := os.WriteFile(main, program, 0600); err != nil {
 		return err
 	}
 	cmd := lake.Command(ctx, proj.tc, proj.root, "env", "lean", "--run", main, path)
@@ -124,10 +133,9 @@ func run(ctx context.Context, dir string, req request, consume func(*json.Decode
 		return err
 	}
 	defer f.Close()
-	p := proj.provenance
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
-	if err := consume(dec, p, count); err != nil {
+	if err := consume(dec, proj, count); err != nil {
 		return err
 	}
 	if dec.Decode(new(any)) != io.EOF {
@@ -139,7 +147,7 @@ func run(ctx context.Context, dir string, req request, consume func(*json.Decode
 // Export writes one Record per line. Discard the output if Export fails.
 func Export(ctx context.Context, dir string, opts Options, w io.Writer) error {
 	req := request{Modules: opts.Modules, Internal: opts.Internal, Bodies: !opts.TypesOnly}
-	return run(ctx, dir, req, func(d *json.Decoder, p Provenance, count int) error {
+	return run(ctx, dir, req, func(d *json.Decoder, p project, count int) error {
 		if count == 0 {
 			return fmt.Errorf("no declarations exported")
 		}
@@ -156,7 +164,7 @@ func Export(ctx context.Context, dir string, opts Options, w io.Writer) error {
 				return fmt.Errorf("incomplete record %d", i)
 			}
 			r.Schema = "golean.synthesis/v1"
-			r.Provenance = p
+			r.Provenance = p.provenance
 			r.ID = digest("decl", r.Path, r.Kind)
 			var err error
 			r.StatementID, err = r.Statement.ID(len(r.Universes))
@@ -182,7 +190,7 @@ func Export(ctx context.Context, dir string, opts Options, w io.Writer) error {
 	})
 }
 
-var source = []byte(leanquery.Prelude + script)
+var source = []byte(leanquery.Prelude + encoder + script)
 
 type project struct {
 	root       string
