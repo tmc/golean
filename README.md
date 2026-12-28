@@ -255,6 +255,23 @@ The caller checks the reply shape and modeled errors. A silent panic
 returning a default value remains indistinguishable from success. Only
 use qualified, trusted programs. A worker does not sandbox imports.
 
+## Experimental proof tools
+
+Run `go run ./exp/cmd/golean-mcp -root /path/to/project` to start the
+stdio MCP server. Only use trusted clients and workspaces. Lean tactics,
+elaborators and project code can execute with your permissions.
+
+Use [proofstate](exp/proofstate) to try tactics on independent checkpoints,
+[search](exp/search) to test lemma applicability, and [prooftrace](exp/prooftrace)
+to replay a script. A closed tactic goal is provisional. Verification checks
+the proof against the starting statement and axiom policy. A caller that
+needs an independently specified theorem must supply its own expectation.
+
+[proofbench](exp/proofbench) compares the file loop, warm checker and forked
+search. Its 100 slots include cases on hold. [challenge](exp/challenge)
+tests candidate claims against concrete examples. The optional
+[Fuzztape harness](exp/fuzztape) runs separately from the root test suite.
+
 ## Linux checks
 
 On Lean 4.37.1 a Linux arm64 VM ran the shared bindings, native C
