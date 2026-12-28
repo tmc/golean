@@ -35,8 +35,12 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/axioms.log"
-          go test -count=1 -timeout 25m -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
+          if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
+            export GOLEAN_REPLAY_RELEASE="$GOLEAN_TEST_RELEASE"
+          fi
+          go test -count=1 -timeout 25m -v ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
           required=(
+            TestCheckExport TestLeanchecker TestNanoda
             TestProjectionAxioms TestCorpusRoundTrip TestDataImport
             TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
             TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms
@@ -48,6 +52,7 @@ jobs:
           )
           if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
             required+=(
+              TestReplayLive
               TestLiveSession_TryManyIsolationAndReplay TestNegativeControls
               TestLiveReplayVerificationAndRejections TestLiveSearchVerifyAndReplay
               TestProofBenchThreeArmQuick TestPBEReplayWorkflow
