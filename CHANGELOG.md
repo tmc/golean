@@ -1,5 +1,42 @@
 # Release notes
 
+## v0.2.0-rc.1
+
+GoLean adds native binding types and experimental tools for checking Lean
+projects and trying proofs. Native bindings still target Lean 4.37.1.
+The root module still requires Go 1.25.
+
+### Native bindings
+
+- `NewByteArray` and `ByteArray` copy bytes between Go and Lean.
+- `golean bind` supports `ByteArray`, `Option UInt64`, small single-constructor
+  structures with supported scalar layouts, `Array UInt64`, `Array String`
+  and selected `Except String` results. See [binding types](docs/bind-types.md)
+  for the supported payloads and error handling. A Lean panic can still
+  return a default value without a Go error.
+
+### Experimental tools
+
+- Compare declarations and rehearse toolchain upgrades with `leandiff`
+  and `rehearse`. Build offline dependency indexes with `leanindex` and
+  check fresh inspections against reviewed manifests with `verify`.
+- Export structured declarations and proof terms with `leancorpus`.
+  A persistent [kernel checker](docs/synthesis.md) checks batches of
+  candidate terms against a fixed environment.
+- Fork tactic states, test candidate lemmas and replay proof traces.
+  [golean-mcp](exp/cmd/golean-mcp) exposes these tools over stdio. Use
+  only trusted clients and projects. Tactics can execute project code.
+  Closing a goal is provisional until replay and independent checking.
+- The proof benchmark includes 22 active cases out of 100 planned.
+  The optional [Fuzztape harness](exp/fuzztape) runs as a separate Go
+  1.26 module.
+
+### Test selection
+
+Use `go test -short ./...` for a quick check. Set `GOLEAN_TEST_RELEASE`
+explicitly for live project tests. See [test loops](README.md#test-loops)
+for coverage and examples.
+
 ## v0.1.1
 
 In v0.1.0, a project's own pretty-printer hooks or initializers could
