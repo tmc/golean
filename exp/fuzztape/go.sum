@@ -1,2 +1,4 @@
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+github.com/tmc/fuzztape v0.6.0 h1:Mw29eFnBC/h58wra3eEtauzgpPsdQpmlwjr8zG35czk=
+github.com/tmc/fuzztape v0.6.0/go.mod h1:i8o+3BDXoUcsYgH3S6pusI2HUcVFgVxwvERdCnFVHU4=

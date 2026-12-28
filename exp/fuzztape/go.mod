@@ -8,5 +8,3 @@ require (
 )
 
 replace github.com/tmc/golean => ../..
-
-replace github.com/tmc/fuzztape => ../../../fuzztape

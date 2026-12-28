@@ -7,9 +7,8 @@ Because `exp/fuzztape` is an isolated nested Go module (`go 1.26`) with its own
 `go.mod`, root `GOWORK=off go test ./...` ignores it and keeps GoLean's root
 `go.mod` free of external fuzzing dependencies.
 
-Use Go 1.26 or later with a sibling checkout of `github.com/tmc/fuzztape`
-at `../fuzztape` relative to the GoLean root (tested with v0.6.0).
-The module resolves both dependencies from local source.
+Use Go 1.26 or later. The harness tests the local GoLean checkout against
+`github.com/tmc/fuzztape` v0.6.0. No sibling checkout is required.
 
 ## Commands
 
