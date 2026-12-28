@@ -6,10 +6,12 @@ Go libraries and tools for working with [Lean 4](https://lean-lang.org).
 | --- | --- |
 | Run commands in a pinned Lake project | [toolchain](toolchain), [lake](lake), [worker](worker) |
 | Inspect declarations, dependencies and axioms | [environment](environment) |
+| Recheck built modules and exported theorems | [replay](replay) |
 | Inspect exported signatures, layouts and compiler IR | [compiler](compiler) |
 | Check unsaved Lean source with the language server | [editor](editor) |
 | Call compiled Lean functions from Go without cgo | [lean](doc.go), [liblean](liblean) |
 
+See [kernel replay and evidence boundaries](docs/replay.md) for checking built modules.
 See [corpus extraction and kernel checking](docs/synthesis.md) for proof terms,
 cross-version identities and repeated conjecture checks.
 
