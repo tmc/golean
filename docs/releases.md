@@ -109,8 +109,38 @@ its wrapper from the selected release, and exercise the actual loader.
 (cd examples/hello && lake build Hello)
 go run ./cmd/golean bind examples/hello Hello main > "$dir/hello_gen.go"
 cp "$dir/hello_gen.go" examples/hello/hello_gen.go
-GOLEAN_TEST_RELEASE=v4.37.1 GOLEAN_QUERY_CACHE=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 go test -count=1 ./...
+GOWORK=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 GOLEAN_TEST_RICH=1 \
+  GOLEAN_TEST_RELEASE=v4.37.1 GOLEAN_REPLAY_RELEASE=v4.37.1 \
+  GOLEAN_QUERY_CACHE=off go test -count=1 -timeout 25m ./...
 ```
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean
 driver came from `tmc/provably-correct-go` at `910d59c4`.
+
+## Preparing a GoLean release
+
+Start from a clean commit. Review the changes since the last tag and record
+the Lean and Go versions used. Keep generated binaries and Lake build
+products out of the source archive.
+
+Run the [Lean matrix](../.github/workflows/axioms.yml) on each supported
+release. Require the named tests to pass, including the selected
+`TestCrossVersionMatrix` subtest. The 4.37.1 job also runs external kernel
+replay and the live proof tools. Use the native checks above on each target
+platform. Report cross-builds separately from native runs.
+
+Check the source archive from a fresh directory outside the workspace.
+The [Fuzztape module](../exp/fuzztape) needs Go 1.26 and has its own tests.
+
+```sh
+export GOWORK=off
+go mod verify
+go vet ./...
+go test -short -count=1 ./...
+go mod verify -C exp/fuzztape
+go vet -C exp/fuzztape ./...
+go test -C exp/fuzztape -count=1 ./...
+```
+
+Record the commit, archive checksum, platform results and any unrun
+checks alongside the release notes. The short run omits live Lean checks.

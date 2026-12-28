@@ -15,6 +15,13 @@ The root module still requires Go 1.25.
   for the supported payloads and error handling. A Lean panic can still
   return a default value without a Go error.
 
+### Kernel replay
+
+The new [replay package](docs/replay.md) runs Leanchecker on built modules
+and Nanoda on exported theorems. It checks that the export includes every
+requested theorem. Callers select the permitted axioms and remain
+responsible for checking the intended statement and build inputs.
+
 ### Experimental tools
 
 - Compare declarations and rehearse toolchain upgrades with `leandiff`
@@ -23,6 +30,9 @@ The root module still requires Go 1.25.
 - Export structured declarations and proof terms with `leancorpus`.
   A persistent [kernel checker](docs/synthesis.md) checks batches of
   candidate terms against a fixed environment.
+- Compare a compiled monomorphic theorem with an independently elaborated
+  proposition using [MatchProposition](docs/synthesis.md#compare-a-theorem-with-an-independent-proposition).
+  A matching type can still have a proof that depends on `sorryAx`.
 - Fork tactic states, test candidate lemmas and replay proof traces.
   [golean-mcp](exp/cmd/golean-mcp) exposes these tools over stdio. Use
   only trusted clients and projects. Tactics can execute project code.

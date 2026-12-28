@@ -41,7 +41,7 @@ jobs:
           go test -count=1 -timeout 25m -v ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
           required=(
             TestCheckExport TestLeanchecker TestNanoda
-            TestProjectionAxioms TestCorpusRoundTrip TestDataImport
+            TestProjectionAxioms TestCorpusRoundTrip TestMatchProposition TestDataImport
             TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
             TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms
             TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce
