@@ -16,7 +16,7 @@
 //   - an independent [github.com/tmc/golean/exp/synthesis.Checker]
 //     (loadExts := false) returned kernel status "proved",
 //   - the proof does not depend on sorryAx,
-//   - all transitive axioms satisfy the caller's [axioms.AxiomPolicy], and
+//   - all transitive axioms satisfy the caller's axiom policy, and
 //   - when [Trace.ExpectedStatementID] is set, it matches the independently
 //     computed statement identity [proofstate.ReplayEvidence.StatementID].
 //
@@ -30,5 +30,5 @@
 //	if err != nil {
 //		return err
 //	}
-//	ev, err := prooftrace.Replay(ctx, projectDir, opts, got, axioms.CoreAxiomPolicy())
+//	ev, err := prooftrace.Replay(ctx, projectDir, opts, got, challenge.CoreAxiomPolicy())
 package prooftrace
