@@ -1,5 +1,6 @@
 The following notice applies to code derived from tmc/provably-correct-go
-(lean2go/driver.lean at 910d59c4 and e5ae349), now in compiler/*.lean.
+in compiler/*.lean (lean2go/driver.lean at 910d59c4 and e5ae349) and
+replay/ (proofmanifest/boundary.go and proofmanifest/export.go at f1c0396).
 
 BSD 3-Clause License
 
