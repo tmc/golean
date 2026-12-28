@@ -29,14 +29,34 @@ jobs:
           echo '79f4c33e497cd50864de2388fafff43f7ca98bd27f63847fb6a6b59102ae1fd1  elan.tar.gz' | shasum -a 256 -c -
           tar xzf elan.tar.gz
           ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/elan" toolchain install "leanprover/lean4:$GOLEAN_TEST_RELEASE"
       - name: Check environment and compiler
         shell: bash
         run: |
           log="$RUNNER_TEMP/axioms.log"
-          go test -count=1 -timeout 25m -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis | tee "$log"
-          for test in TestProjectionAxioms TestCorpusRoundTrip TestDataImport TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule; do
-            if ! grep -q "^--- PASS: $test " "$log"; then
+          go test -count=1 -timeout 25m -v ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
+          required=(
+            TestProjectionAxioms TestCorpusRoundTrip TestDataImport
+            TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
+            TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms
+            TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce
+            TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule
+            "TestCrossVersionMatrix/$GOLEAN_TEST_RELEASE"
+            TestMidBatchMutations/removed_olean/RunBatch
+            TestMidBatchMutations/removed_olean/Do
+          )
+          if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
+            required+=(
+              TestLiveSession_TryManyIsolationAndReplay TestNegativeControls
+              TestLiveReplayVerificationAndRejections TestLiveSearchVerifyAndReplay
+              TestProofBenchThreeArmQuick TestPBEReplayWorkflow
+              TestCLI_SubprocessStdioRoundTrip TestLiveStdioRoundTrip_All10Tools
+              TestLiveResourceCaps_MaxStatesAndMaxSessions TestLiveLean437CaptureAndCompare
+            )
+          fi
+          for test in "${required[@]}"; do
+            if ! grep -Fq -- "--- PASS: $test (" "$log"; then
               echo "$test did not run to completion" >&2
               exit 1
             fi

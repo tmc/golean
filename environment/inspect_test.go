@@ -16,7 +16,7 @@ import (
 func TestInspectEndToEnd(t *testing.T) {
 	release := os.Getenv("GOLEAN_TEST_RELEASE")
 	if release == "" {
-		release = "v4.29.1"
+		t.Skip("set GOLEAN_TEST_RELEASE")
 	}
 	dir := t.TempDir()
 	proj := lake.Project{

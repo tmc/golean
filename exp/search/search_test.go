@@ -274,6 +274,10 @@ func TestModeNameVsStructuralAndDeterministicTies(t *testing.T) {
 }
 
 func TestLiveSearchVerifyAndReplay(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+	}
+
 	ctx := t.Context()
 	root := t.TempDir()
 	files := map[string]string{
@@ -311,7 +315,7 @@ theorem bitvec_distractor_01 (x : BitVec 8) : x = x := rfl
 
 	tc, err := toolchain.Subprocess(ctx, root)
 	if err != nil {
-		t.Skipf("Lean v4.37.1 not available: %v", err)
+		t.Fatalf("Lean v4.37.1 not available: %v", err)
 	}
 	if res, err := lake.Build(ctx, tc, root, lake.BuildOptions{}, "Helpers", "Extra"); err != nil {
 		t.Fatalf("lake build: %v %+v", err, res)

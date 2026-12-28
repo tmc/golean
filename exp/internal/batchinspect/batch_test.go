@@ -251,6 +251,9 @@ end Bench.Api
 // into an OS temp directory cleaned up at process exit (via TestMain).
 func buildSyntheticTemplate(tb testing.TB) (string, toolchain.Toolchain) {
 	tb.Helper()
+	if os.Getenv("GOLEAN_TEST_RELEASE") == "" && os.Getenv("GOLEAN_BENCH_BATCH") != "1" {
+		tb.Skip("set GOLEAN_TEST_RELEASE")
+	}
 	templateOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "golean-batchinspect-tpl-")
 		if err != nil {
@@ -636,6 +639,9 @@ func TestCleanReplayEquality(t *testing.T) {
 }
 
 func TestDataOnlyImport(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") == "" {
+		t.Skip("set GOLEAN_TEST_RELEASE")
+	}
 	ctx := t.Context()
 	dir := t.TempDir()
 	project := lake.Project{
@@ -812,6 +818,42 @@ func overwriteSameSizePreserveTimes(path string) error {
 	return nil
 }
 
+// checkMutation exercises the commit check without starting a Lean worker.
+// The live cases below also check response suppression and worker teardown.
+func checkMutation(t *testing.T, mutate func(string) error) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"lakefile.toml",
+		".lake/build/lib/lean/Bench/Api.olean",
+		".lake/build/lib/lean/Bench/Props.olean",
+		".lake/build/lib/lean/Bench/MutationOnly.ir",
+		".lake/packages/extra/.lake/build/lib/lean/Extra.olean",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	pre, err := scanInputs(ctx, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{root: dir}
+	if err := s.commitImmutableBatchLocked(ctx, pre); err != nil {
+		t.Fatal(err)
+	}
+	if err := mutate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.commitImmutableBatchLocked(ctx, pre); !errors.Is(err, ErrInputsChanged) || s.hasDigest {
+		t.Fatalf("commit after mutation: err=%v hasDigest=%v", err, s.hasDigest)
+	}
+}
+
 func TestMidBatchMutations(t *testing.T) {
 	ctx := t.Context()
 
@@ -886,8 +928,19 @@ func TestMidBatchMutations(t *testing.T) {
 		},
 	}
 
+	// Each case mutates its own copy. Limit concurrent Lean workers.
+	workers := make(chan struct{}, 2)
 	for _, tcCase := range cases {
 		t.Run(tcCase.name, func(t *testing.T) {
+			t.Run("digest", func(t *testing.T) {
+				checkMutation(t, tcCase.mutate)
+			})
+			if os.Getenv("GOLEAN_TEST_RELEASE") == "" {
+				return
+			}
+			t.Parallel()
+			workers <- struct{}{}
+			defer func() { <-workers }()
 			for _, api := range []string{"RunBatch", "Do"} {
 				t.Run(api, func(t *testing.T) {
 					fix := cloneSyntheticProject(t)

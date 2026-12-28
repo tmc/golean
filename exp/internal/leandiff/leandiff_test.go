@@ -968,8 +968,12 @@ func TestParseRejectsMalformedAndDuplicateInputs(t *testing.T) {
 }
 
 func TestLiveLean437CaptureAndCompare(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+	}
+
 	if !hasLean437(t) {
-		t.Skip("Lean 4.37.1 (elan/lake) not installed")
+		t.Fatal("Lean 4.37.1 (elan/lake) not installed")
 	}
 
 	const leanToolchain = "leanprover/lean4:v4.37.1\n"

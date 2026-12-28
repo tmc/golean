@@ -21,6 +21,9 @@ import (
 
 func buildLeanFixture(t *testing.T, release string) string {
 	t.Helper()
+	if os.Getenv("GOLEAN_TEST_RELEASE") != release {
+		t.Skip("set GOLEAN_TEST_RELEASE=" + release)
+	}
 	ctx := t.Context()
 	root := t.TempDir()
 	files := map[string]string{
@@ -42,7 +45,7 @@ def double (n : Nat) : Nat := n + n
 	}
 	tc, err := toolchain.Subprocess(ctx, root)
 	if err != nil {
-		t.Skipf("Lean %s not available: %v", release, err)
+		t.Fatalf("Lean %s not available: %v", release, err)
 	}
 	if res, err := lake.Build(ctx, tc, root, lake.BuildOptions{}, "Demo"); err != nil {
 		t.Fatalf("lake build (%s): %v %+v", release, err, res)

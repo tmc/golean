@@ -18,6 +18,9 @@ import (
 
 func buildFixtureProject(t *testing.T, release string) (string, toolchain.Toolchain) {
 	t.Helper()
+	if os.Getenv("GOLEAN_TEST_RELEASE") != release && os.Getenv("GOLEAN_BENCH_PROOFSTATE") != "1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=" + release)
+	}
 	ctx := t.Context()
 	root := t.TempDir()
 	files := map[string]string{
@@ -45,7 +48,7 @@ def slowTree : Nat → Nat → Nat
 	}
 	tc, err := toolchain.Subprocess(ctx, root)
 	if err != nil {
-		t.Skipf("Lean %s not available: %v", release, err)
+		t.Fatalf("Lean %s not available: %v", release, err)
 	}
 	if res, err := lake.Build(ctx, tc, root, lake.BuildOptions{}, "Demo"); err != nil {
 		t.Fatalf("lake build (%s): %v %+v", release, err, res)

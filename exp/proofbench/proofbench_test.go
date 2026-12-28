@@ -229,10 +229,14 @@ func TestPBEContractAndVerifierFunc(t *testing.T) {
 }
 
 func TestPBEReplayWorkflow(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+	}
+
 	ctx := t.Context()
 	proj, err := proofbench.MaterializeFixtureProject(ctx, t.TempDir(), "v4.37.1")
 	if err != nil {
-		t.Skipf("Lean v4.37.1 fixture unavailable: %v", err)
+		t.Fatalf("Lean v4.37.1 fixture unavailable: %v", err)
 	}
 
 	kv := proofbench.NewKernelVerifier(proj.Root, proj.Modules)
@@ -396,10 +400,14 @@ func TestPBEReplayWorkflow(t *testing.T) {
 }
 
 func TestProofBenchThreeArmQuick(t *testing.T) {
+	if os.Getenv("GOLEAN_TEST_RELEASE") != "v4.37.1" {
+		t.Skip("set GOLEAN_TEST_RELEASE=v4.37.1")
+	}
+
 	ctx := t.Context()
 	proj, err := proofbench.MaterializeFixtureProject(ctx, t.TempDir(), "v4.37.1")
 	if err != nil {
-		t.Skipf("Lean v4.37.1 fixture unavailable: %v", err)
+		t.Fatalf("Lean v4.37.1 fixture unavailable: %v", err)
 	}
 
 	suite := proofbench.DefaultSuite()
