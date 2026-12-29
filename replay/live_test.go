@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,9 +33,11 @@ func TestReplayLive(t *testing.T) {
 		t.Fatalf("lake build: %v\n%s", err, out)
 	}
 	p := Project{Dir: dir}
-	if r, err := p.Leanchecker(ctx, dir, "Probe"); err != nil || r.Status != Passed || r.Modules != 1 {
-		t.Fatalf("Leanchecker = %+v, %v", r, err)
+	checked, err := p.Leanchecker(ctx, dir, "Probe")
+	if err != nil || checked.Status != Passed || checked.Modules != 1 || checked.Inputs == nil {
+		t.Fatalf("Leanchecker = %+v, %v", checked, err)
 	}
+	p.Revision = checked.Inputs.Revision
 	for _, tt := range []struct {
 		names, axioms []string
 		want          Status
@@ -46,6 +49,16 @@ func TestReplayLive(t *testing.T) {
 		{[]string{"needs"}, []string{"allowed"}, Passed, ""},
 	} {
 		r, err := p.Nanoda(ctx, "Probe", tt.names, tt.axioms)
+		if r.Status == Passed {
+			in := r.Inputs
+			if in == nil || in.BuildSHA256 != checked.Inputs.BuildSHA256 || in.Revision != p.Revision ||
+				!slices.Equal(in.Modules, []string{"Probe"}) || !slices.Equal(in.Theorems, tt.names) ||
+				!slices.Equal(in.PermittedAxioms, tt.axioms) || len(in.ExportSHA256) != 64 {
+				t.Fatalf("Nanoda inputs = %+v, Leanchecker inputs = %+v", in, checked.Inputs)
+			}
+		} else if r.Inputs != nil {
+			t.Fatal("failed check returned verified inputs")
+		}
 		if r.Status != tt.want || (err == nil) != (tt.want == Passed) || !strings.Contains(r.Detail, tt.detail) {
 			t.Errorf("Nanoda(%q,%q) = %+v, %v", tt.names, tt.axioms, r, err)
 		}

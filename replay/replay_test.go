@@ -52,6 +52,8 @@ func TestCanceled(t *testing.T) {
 	}
 }
 
+const testRevision = "0123456789abcdef0123456789abcdef01234567"
+
 func project(t *testing.T) Project {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -63,9 +65,20 @@ func project(t *testing.T) Project {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	lib := filepath.Join(dir, ".lake/build/lib/lean")
+	if err := os.MkdirAll(lib, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "Root.olean"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	script(t, dir, "lake", `
 [ "$MARKER" = 1 ] || exit 4
 if [ "$*" = "env lean --print-prefix" ]; then pwd; exit; fi
+if [ "$*" = "env lean --githash" ]; then
+  if [ -f revision ]; then read rev <revision; echo "$rev"; else echo `+testRevision+`; fi
+  exit
+fi
 shift
 exec "$@"
 `)
@@ -117,6 +130,9 @@ func TestLeanchecker(t *testing.T) {
 			if r.Status != tt.want || (err == nil) != (tt.want == Passed) || !strings.Contains(r.Detail, tt.detail) {
 				t.Fatalf("Leanchecker = %+v, %v", r, err)
 			}
+			if tt.want == Passed && (r.Inputs == nil || r.Inputs.Root != "Root" || r.Inputs.Revision != testRevision || len(r.Inputs.BuildSHA256) != 64 || !slices.Equal(r.Inputs.Modules, []string{"A.Dep", "Root"})) {
+				t.Fatalf("wrong inputs: %+v", r.Inputs)
+			}
 			if tt.want == Passed && (r.Modules != 2 || len(r.SHA256) != 64 || r.Path != filepath.Join(p.Dir, "bin", "leanchecker")) {
 				t.Errorf("unexpected checker identity or modules: %+v", r)
 			}
@@ -133,10 +149,10 @@ func TestNanoda(t *testing.T) {
 		want    Status
 		calls   int
 	}{
-		{"ok", "", "exit 0", []string{"a"}, Passed, 3},
-		{"partial", "", "exit 0", []string{"a", "b"}, Failed, 2},
-		{"panic", "PANIC", "exit 0", []string{"a"}, Failed, 2},
-		{"rejection", "", "echo rejected; exit 1", []string{"a"}, Failed, 3},
+		{"ok", "", "exit 0", []string{"a"}, Passed, 5},
+		{"partial", "", "exit 0", []string{"a", "b"}, Failed, 3},
+		{"panic", "PANIC", "exit 0", []string{"a"}, Failed, 3},
+		{"rejection", "", "echo rejected; exit 1", []string{"a"}, Failed, 4},
 		{"missing", "", "", []string{"a"}, Missing, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -164,6 +180,9 @@ echo '{"in":1,"str":{"pre":0,"str":"a"}}
 			if r.Status != tt.want || (err == nil) != (tt.want == Passed) || calls != tt.calls {
 				t.Errorf("Nanoda = %+v, %v, %d calls; want %s, %d calls", r, err, calls, tt.want, tt.calls)
 			}
+			if r.Status == Passed && (r.Inputs == nil || len(r.Inputs.ExportSHA256) != 64 || !slices.Equal(r.Inputs.Theorems, tt.targets)) {
+				t.Fatalf("wrong inputs: %+v", r.Inputs)
+			}
 			if r.Status == Passed && (len(r.SHA256) != 64 || len(r.ExporterSHA256) != 64) {
 				t.Errorf("missing identity: %+v", r)
 			}
@@ -171,5 +190,92 @@ echo '{"in":1,"str":{"pre":0,"str":"a"}}
 				t.Errorf("temporary files %v, %v", files, err)
 			}
 		})
+	}
+}
+
+func TestReplayChanges(t *testing.T) {
+	for _, tt := range []struct{ name, body string }{
+		{"module", "echo changed >.lake/build/lib/lean/Root.olean"},
+		{"split", "echo changed >.lake/build/lib/lean/Root.olean.private"},
+		{"config", "echo changed >lakefile.toml"},
+		{"revision", "echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >revision"},
+		{"dependency", "echo dep >.lake/build/lib/lean/Other.olean"},
+		{"export", `echo changed > "${1%/*}/export.ndjson"`},
+		{"exporter", "echo changed >bin/leanexport"},
+		{"policy", `echo changed >"$1"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := project(t)
+			script(t, p.Dir, "leanchecker", tt.body)
+			script(t, p.Dir, "nanoda_bin", tt.body)
+			script(t, p.Dir, "leanexport", `echo '{"in":1,"str":{"pre":0,"str":"ok"}}
+{"thm":{"name":1}}'`)
+			var r Result
+			var err error
+			if tt.name == "export" || tt.name == "exporter" || tt.name == "policy" || tt.name == "split" {
+				r, err = p.Nanoda(t.Context(), "Root", []string{"ok"}, nil)
+			} else {
+				r, err = p.Leanchecker(t.Context(), p.Dir, "Root")
+			}
+			if err == nil || r.Status != Failed || r.Inputs != nil || !strings.Contains(r.Detail, "changed during replay") {
+				t.Fatalf("got %+v, %v", r, err)
+			}
+		})
+	}
+}
+
+func TestReplayPin(t *testing.T) {
+	p := project(t)
+	script(t, p.Dir, "leanchecker", "exit 0")
+	p.Revision = strings.Repeat("a", 40)
+	if r, err := p.Leanchecker(t.Context(), p.Dir, "Root"); err == nil || r.Inputs != nil || !strings.Contains(r.Detail, "revision") {
+		t.Fatalf("wrong pin: %+v, %v", r, err)
+	}
+	p.Revision = testRevision
+	check := func() string {
+		r, err := p.Leanchecker(t.Context(), p.Dir, "Root")
+		if err != nil || r.Inputs == nil {
+			t.Fatalf("check: %+v, %v", r, err)
+		}
+		return r.Inputs.BuildSHA256
+	}
+	first := check()
+	if err := os.WriteFile(filepath.Join(p.Dir, ".lake/build/lib/lean/Root.olean"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if first == check() {
+		t.Fatal("reused digest after body change")
+	}
+	other := filepath.Join(p.Dir, "dep/.lake/build/lib/lean")
+	if err := os.MkdirAll(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "Root.olean"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := p.Leanchecker(t.Context(), p.Dir, "Root"); err == nil || !strings.Contains(r.Detail, "ambiguous") {
+		t.Fatalf("duplicate: %+v, %v", r, err)
+	}
+}
+
+func TestSeparateWorkspace(t *testing.T) {
+	p := project(t)
+	work := t.TempDir()
+	lib := filepath.Join(work, ".lake/build/lib/lean")
+	if err := os.MkdirAll(lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "Root.olean"), []byte("workspace"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script(t, p.Dir, "leanchecker", "exit 0")
+	r, err := p.Leanchecker(t.Context(), work, "Root")
+	if err != nil || r.Inputs == nil || r.Inputs.BuildSHA256 == r.Inputs.ProjectSHA256 {
+		t.Fatalf("workspace and project: %+v, %v", r.Inputs, err)
+	}
+	script(t, p.Dir, "leanchecker", "echo change >lean-toolchain")
+	r, err = p.Leanchecker(t.Context(), work, "Root")
+	if err == nil || r.Status != Failed || r.Inputs != nil {
+		t.Fatalf("ignored changed project outside workspace: %+v, %v", r, err)
 	}
 }

@@ -3,11 +3,14 @@ package replay
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +36,12 @@ func (p Project) Nanoda(ctx context.Context, root string, theorems, axioms []str
 	if err != nil {
 		return r.unavailable(err, "lean4export is not on PATH")
 	}
+	before, err := p.inputs(ctx, p.Dir, root)
+	if err != nil {
+		return r.failure(ctx, err)
+	}
+	before.Theorems = slices.Clone(theorems)
+	before.PermittedAxioms = nanodaNames(axioms)
 	// The command may only be allowed to write inside the project.
 	work, err := filepath.Abs(p.Dir)
 	if err != nil {
@@ -48,7 +57,7 @@ func (p Project) Nanoda(ctx context.Context, root string, theorems, axioms []str
 	if err != nil {
 		return r.failure(ctx, err)
 	}
-	cmd := p.command(ctx, "lake", append([]string{"env", r.Exporter, root, "--"}, theorems...)...)
+	cmd := p.command(ctx, "lake", append([]string{"env", r.Exporter, root, "--"}, before.Theorems...)...)
 	var diagnostics bytes.Buffer
 	cmd.Stdout, cmd.Stderr = f, &diagnostics
 	err = cmd.Run()
@@ -67,16 +76,18 @@ func (p Project) Nanoda(ctx context.Context, root string, theorems, axioms []str
 	if err != nil {
 		return r.failure(ctx, err)
 	}
-	err = CheckExport(f, theorems)
+	h := sha256.New()
+	err = CheckExport(io.TeeReader(f, h), before.Theorems)
 	f.Close()
 	if err != nil {
 		r.Detail = err.Error()
 		return r.failure(ctx, fmt.Errorf("lean4export %s: %w", root, err))
 	}
+	before.ExportSHA256 = fmt.Sprintf("%x", h.Sum(nil))
 	cfg, err := json.Marshal(map[string]any{
 		"export_file_path":             exportFile,
 		"num_threads":                  4,
-		"permitted_axioms":             nanodaNames(axioms),
+		"permitted_axioms":             before.PermittedAxioms,
 		"unpermitted_axiom_hard_error": true,
 		"nat_extension":                true,
 		"string_extension":             true,
@@ -95,8 +106,13 @@ func (p Project) Nanoda(ctx context.Context, root string, theorems, axioms []str
 		r.Detail = strings.Join(lines[max(0, len(lines)-5):], "\n")
 		return r.failure(ctx, fmt.Errorf("nanoda: %w: %s", err, r.Detail))
 	}
-	r.Status = Passed
-	return r, nil
+	if err := unchanged(cfgFile, fmt.Sprintf("%x", sha256.Sum256(cfg))); err != nil {
+		return r.failure(ctx, err)
+	}
+	if err := unchanged(exportFile, before.ExportSHA256); err != nil {
+		return r.failure(ctx, err)
+	}
+	return p.finish(ctx, r, p.Dir, before)
 }
 
 func nanodaNames(names []string) []string {

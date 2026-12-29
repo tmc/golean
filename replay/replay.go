@@ -15,7 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+
 	"strings"
 )
 
@@ -23,6 +23,8 @@ import (
 // directory, environment and ordinary unsandboxed process execution.
 type Project struct {
 	Dir string
+	// Revision, when set, must match lake env lean --githash.
+	Revision string
 	// Env is the environment for child processes. Nil inherits the
 	// current environment. As with exec.Command, executable lookup uses
 	// the parent process's PATH.
@@ -44,8 +46,10 @@ const (
 
 // Result records a single check. A non-passing result always has a non-nil
 // accompanying error. Paths and SHA-256 hex digests identify executables
-// observed before launch, excluding linked libraries and the Lake environment.
+// observed around execution, excluding linked libraries. Inputs is populated
+// only after successful replay with matching before and after snapshots.
 type Result struct {
+	Inputs                   *Inputs
 	Checker                  string // leanchecker or nanoda
 	Status                   Status
 	Detail                   string
@@ -107,23 +111,28 @@ func tool(bin, name, fallback string) (path, digest string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	digest, err = fileHash(path)
+	return path, digest, err
+}
+
+func fileHash(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", "", fmt.Errorf("%s is not a regular file", path)
+		return "", fmt.Errorf("%s is not a regular file", path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", "", err
+		return "", err
 	}
-	return path, fmt.Sprintf("%x", h.Sum(nil)), nil
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 func (r Result) unavailable(err error, why string) (Result, error) {
@@ -159,48 +168,16 @@ func (p Project) Leanchecker(ctx context.Context, workspace, root string) (Resul
 	if err != nil {
 		return r.unavailable(err, "the Lean toolchain has no leanchecker")
 	}
-	modules, err := builtModules(workspace)
+	before, err := p.inputs(ctx, workspace, root)
 	if err != nil {
 		return r.failure(ctx, err)
 	}
-	r.Modules = len(modules)
-	if len(modules) == 0 {
-		return r.failure(ctx, errors.New("no built modules in the workspace"))
-	}
-	if !slices.Contains(modules, root) {
-		return r.failure(ctx, fmt.Errorf("root module %s was not built in the workspace", root))
-	}
-	args := append([]string{"env", r.Path}, modules...)
+	r.Modules = len(before.Modules)
+	args := append([]string{"env", r.Path}, before.Modules...)
 	out, err := p.command(ctx, "lake", args...).CombinedOutput()
 	if err != nil {
 		r.Detail = strings.TrimSpace(string(out))
 		return r.failure(ctx, fmt.Errorf("leanchecker: %w: %s", err, out))
 	}
-	r.Status = Passed
-	return r, nil
-}
-
-func builtModules(workspace string) ([]string, error) {
-	workspace, err := filepath.Abs(workspace)
-	if err != nil {
-		return nil, err
-	}
-	var modules []string
-	err = filepath.WalkDir(workspace, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".olean") {
-			return err
-		}
-		slash := filepath.ToSlash(path)
-		const lib = "/.lake/build/lib/lean/"
-		if i := strings.LastIndex(slash, lib); i >= 0 {
-			name := strings.TrimSuffix(slash[i+len(lib):], ".olean")
-			if name == "" || strings.HasPrefix(name, "-") {
-				return fmt.Errorf("invalid module name %q", name)
-			}
-			modules = append(modules, strings.ReplaceAll(name, "/", "."))
-		}
-		return nil
-	})
-	slices.Sort(modules)
-	return slices.Compact(modules), err
+	return p.finish(ctx, r, workspace, before)
 }
