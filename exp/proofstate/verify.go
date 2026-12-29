@@ -57,8 +57,11 @@ func (s *Session) VerifyReplay(ctx context.Context, id StateID, policy axioms.Ax
 
 	// Step 1: Fresh Lean process compilation of the reconstructed standalone script.
 	freshOK, err := s.runFreshProcessReplayLocked(ctx, scriptSrc)
-	if err != nil && ctx.Err() != nil {
-		return ReplayEvidence{}, ctx.Err()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ReplayEvidence{}, ctx.Err()
+		}
+		return ReplayEvidence{}, fmt.Errorf("replay in fresh Lean process: %w", err)
 	}
 
 	// Step 2: Independent kernel verification via exp/synthesis.Checker (loadExts := false).

@@ -252,6 +252,14 @@ func TestLiveSession_TryManyIsolationAndReplay(t *testing.T) {
 		t.Fatalf("unexpected ReplayEvidence: %+v", ev)
 	}
 
+	t.Run("replay setup error", func(t *testing.T) {
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+		ev, err := sess.VerifyReplay(ctx, step4.State.ID, axioms.CoreAxiomPolicy())
+		if !errors.Is(err, os.ErrNotExist) || ev.Verified {
+			t.Fatalf("VerifyReplay with missing temp directory: verified=%t err=%v", ev.Verified, err)
+		}
+	})
+
 	// Independent VerifyScript from scratch.
 	ev2, err := proofstate.VerifyScript(ctx, root, proofstate.OpenOptions{
 		Modules:   []string{"Demo"},
