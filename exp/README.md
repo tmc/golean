@@ -80,6 +80,9 @@ other parameters that could be borrowed, and code outside loops.
 Findings are hints from the compiler's IR. Whether an update copies
 depends on reference counts at run time, and leanperf does not know how
 often code runs. Some copies are intended, such as growing a buffer.
+It misses a copy when the value reaches the update through another
+function's result. For example, state kept for a `try` handler in `StateT`
+can make every update inside the `try` copy, without a finding.
 Slow data layouts, such as `Array Nat` where bytes would do, are not
 reported. Lines are those of the declaration. Exit status 1 means at least
 one finding, or a function with too many paths to check, and 2 means the
