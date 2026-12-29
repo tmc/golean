@@ -1,3 +1,18 @@
+Lean 4
+
+The generated bindings under liblean/ are based on Lean 4.37.1's
+include/lean/lean.h. In particular, gen-lean translates inline C functions
+into Go in liblean/inline.gen.go. The original header is from
+https://github.com/leanprover/lean4/blob/v4.37.1/src/include/lean/lean.h.
+The Lean license is reproduced in LICENSES/Lean.txt.
+
+Copyright (c) 2019 Microsoft Corporation. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+
+Author: Leonardo de Moura
+
+Provably Correct Go
+
 The following notice applies to code derived from tmc/provably-correct-go
 in compiler/*.lean (lean2go/driver.lean at 910d59c4 and e5ae349) and
 replay/ (proofmanifest/boundary.go and proofmanifest/export.go at f1c0396).

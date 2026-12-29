@@ -145,4 +145,5 @@ Run `GOWORK=off go test -short ./...` for fast local checks or
 
 ## License
 
-[BSD-3-Clause](LICENSE). See [NOTICE](NOTICE) for attribution.
+GoLean uses [BSD-3-Clause](LICENSE). See [NOTICE](NOTICE) for attribution
+and [Lean’s Apache 2.0 license](LICENSES/Lean.txt) for the translated header code.
