@@ -223,17 +223,22 @@ func TestRichNative(t *testing.T) {
 	if err := os.MkdirAll(harnessDir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	// Match the version selected by the checkout being tested.
+	list := exec.CommandContext(ctx, "go", "list", "-m", "-f", "{{.Version}}", "github.com/ebitengine/purego")
+	list.Dir = root
+	list.Env = append(os.Environ(), "GOWORK=off")
+	puregoVersion := strings.TrimSpace(string(runCmd(t, list)))
 	goMod := fmt.Sprintf(`module richharness
 
 go 1.25.0
 
 require (
 	github.com/tmc/golean v0.0.0
-	github.com/ebitengine/purego v0.11.1
+	github.com/ebitengine/purego %s
 )
 
 replace github.com/tmc/golean => %s
-`, root)
+`, puregoVersion, root)
 	if err := os.WriteFile(filepath.Join(harnessDir, "go.mod"), []byte(goMod), 0600); err != nil {
 		t.Fatal(err)
 	}
