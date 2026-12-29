@@ -3,7 +3,7 @@ module github.com/tmc/golean
 go 1.25.0
 
 require (
-	github.com/ebitengine/purego v0.11.1
+	github.com/ebitengine/purego v0.11.3
 	rsc.io/script v0.0.2
 )
 
