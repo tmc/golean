@@ -64,6 +64,27 @@ hashes match. The optional reference tests read `modules-before.jsonl` and
 
 See [declaration indexes and verification manifests](../docs/verification.md) for offline lookups and fresh comparisons with reviewed snapshots.
 
+## Find hidden costs
+
+Report updates that copy and reference counts that tasks contend for in
+built modules.
+
+    lake build Demo
+    go run ./exp/cmd/leanperf /path/to/project Demo
+
+By default leanperf reports in-place updates in loops of values that
+something else still refers to, and parameters that tasks take ownership
+of but only read. Use `-all` for boxed numbers, loops that call closures,
+other parameters that could be borrowed, and code outside loops.
+
+Findings are hints from the compiler's IR. Whether an update copies
+depends on reference counts at run time, and leanperf does not know how
+often code runs. Some copies are intended, such as growing a buffer.
+Slow data layouts, such as `Array Nat` where bytes would do, are not
+reported. Lines are those of the declaration. Exit status 1 means at least
+one finding, or a function with too many paths to check, and 2 means the
+inspection failed.
+
 ## Experimental MCP server
 
 Start the stdio server from the GoLean checkout with an absolute path

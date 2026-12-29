@@ -1,0 +1,4 @@
+name = "perf"
+
+[[lean_lib]]
+name = "Perf"

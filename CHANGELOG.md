@@ -18,6 +18,9 @@
 - The [experimental MCP server](exp/README.md#experimental-mcp-server)
   interrupts blocked protocol pipes on cancellation and reports shutdown
   errors.
+- The experimental [leanperf](exp/README.md#find-hidden-costs) command
+  reports updates that copy and reference counts that tasks contend for
+  in built Lean modules.
 
 ## v0.2.0
 
