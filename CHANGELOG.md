@@ -1,13 +1,6 @@
 # Release notes
 
-## v0.2.0-rc.2
-
-On 64-bit platforms, calls taking one to five `UInt64` arguments and
-returning `UInt64` now reuse argument storage and bypass reflection.
-Other signatures continue to use the generic binding path.
-
-
-## v0.2.0-rc.1
+## v0.2.0
 
 GoLean adds native binding types and experimental tools for checking Lean
 projects and trying proofs. Native bindings still target Lean 4.37.1.
@@ -15,6 +8,8 @@ The root module still requires Go 1.25.
 
 ### Native bindings
 
+- On 64-bit platforms, calls taking one to five `UInt64` arguments and
+  returning `UInt64` reuse argument storage and bypass reflection.
 - `NewByteArray` and `ByteArray` copy bytes between Go and Lean.
 - `golean bind` supports `ByteArray`, `Option UInt64`, small single-constructor
   structures with supported scalar layouts, `Array UInt64`, `Array String`
