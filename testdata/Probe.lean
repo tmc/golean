@@ -3,6 +3,12 @@ open Lean Elab
 
 @[export probe_add] def add (a b : UInt64) : UInt64 := a + b
 
+@[export probe_mul_add] def mulAdd (a b c : UInt64) : UInt64 := a * b + c
+
+@[export probe_four] def four (a b c d : UInt64) : UInt64 := a * b + c - d
+
+@[export probe_five] def five (a b c d e : UInt64) : UInt64 := four a b c d * e
+
 @[export probe_sum_squares] def sumSquares (n : UInt64) : UInt64 := Id.run do
   let mut acc : UInt64 := 0
   for i in [0:n.toNat] do

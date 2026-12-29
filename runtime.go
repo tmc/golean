@@ -90,11 +90,47 @@ func findLibrary() (string, error) {
 	return filepath.Join(strings.TrimSpace(string(out)), name), nil
 }
 
+// SyscallN marks its variadic arguments as escaping. Scalar calls never
+// pass Go pointers, so a borrowed argument vector can be reused on return.
+var scalarArgs = sync.Pool{New: func() any { return new([5]uintptr) }}
+
+func callScalar(addr uintptr, values ...uint64) uint64 {
+	args := scalarArgs.Get().(*[5]uintptr)
+	for i, v := range values {
+		args[i] = uintptr(v)
+	}
+	r, _, _ := purego.SyscallN(addr, args[:len(values)]...)
+	scalarArgs.Put(args)
+	return uint64(r)
+}
+
 func register(h uintptr, fn any, name string) error {
-	if _, err := purego.Dlsym(h, name); err != nil {
+	addr, err := purego.Dlsym(h, name)
+	if err != nil {
 		return fmt.Errorf("lean: symbol %s: %w", name, err)
 	}
-	purego.RegisterLibFunc(fn, h, name)
+	// Scalar exports have no object or pointer lifetimes to manage. Avoid
+	// reflect.MakeFunc on the common word-sized signatures.
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		switch f := fn.(type) {
+		case *func(uint64) uint64:
+			*f = func(a uint64) uint64 { return callScalar(addr, a) }
+			return nil
+		case *func(uint64, uint64) uint64:
+			*f = func(a, b uint64) uint64 { return callScalar(addr, a, b) }
+			return nil
+		case *func(uint64, uint64, uint64) uint64:
+			*f = func(a, b, c uint64) uint64 { return callScalar(addr, a, b, c) }
+			return nil
+		case *func(uint64, uint64, uint64, uint64) uint64:
+			*f = func(a, b, c, d uint64) uint64 { return callScalar(addr, a, b, c, d) }
+			return nil
+		case *func(uint64, uint64, uint64, uint64, uint64) uint64:
+			*f = func(a, b, c, d, e uint64) uint64 { return callScalar(addr, a, b, c, d, e) }
+			return nil
+		}
+	}
+	purego.RegisterFunc(fn, addr)
 	return nil
 }
 

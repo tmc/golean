@@ -21,6 +21,9 @@ import (
 // The probe library's exported functions, bound by setup.
 var (
 	add        func(uint64, uint64) uint64
+	mulAdd     func(uint64, uint64, uint64) uint64
+	four       func(uint64, uint64, uint64, uint64) uint64
+	five       func(uint64, uint64, uint64, uint64, uint64) uint64
 	sumSquares func(uint64) uint64
 	greet      func(lean.Object) lean.Object
 	strLength  func(lean.Object) uint64
@@ -87,6 +90,9 @@ var setup = sync.OnceValue(func() error {
 		name string
 	}{
 		{&add, "probe_add"},
+		{&mulAdd, "probe_mul_add"},
+		{&four, "probe_four"},
+		{&five, "probe_five"},
 		{&sumSquares, "probe_sum_squares"},
 		{&greet, "probe_greet"},
 		{&strLength, "probe_length"},
