@@ -3,6 +3,7 @@ package leanperf
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -442,6 +443,30 @@ func (st *state) id(x int) int {
 	}
 }
 
+// key encodes the part of st that can matter to code that uses only the
+// variables in live, so that paths that differ elsewhere can be merged.
+func (st *state) key(live map[int]bool) string {
+	var b strings.Builder
+	seen := map[int]bool{}
+	for _, x := range slices.Sorted(maps.Keys(live)) {
+		y := st.id(x)
+		fmt.Fprintf(&b, "%d=%d;", x, y)
+		for !seen[y] {
+			seen[y] = true
+			p, ok := st.parent[y]
+			if !ok {
+				fmt.Fprintf(&b, "%d:%t,%t;", y, st.extra[y], st.konst[y])
+				break
+			}
+			p = st.id(p)
+			f := st.field[y]
+			fmt.Fprintf(&b, "%d:%t,%t,%d.%d,%t;", y, st.extra[y], st.konst[y], p, f, st.freed[[2]int{p, f}])
+			y = p
+		}
+	}
+	return b.String()
+}
+
 const maxPaths = 20000
 
 // checkCopies walks the paths of d and reports in-place updates of values
@@ -463,7 +488,8 @@ func (c *checker) checkCopies(d *decl) {
 			jps[s.X] = s
 		}
 	})
-	later := c.mentions(d.Body, jps)
+	later, entry := c.mentions(d.Body, jps)
+	visited := map[string]bool{} // join points, by the state on entry
 	paths := 0
 	type spot struct {
 		s   *stmt
@@ -569,14 +595,21 @@ func (c *checker) checkCopies(d *decl) {
 				}
 			case "jmp":
 				j := jps[s.X]
-				paths++
 				next := st.clone()
 				for k, a := range s.Args {
 					if k < len(j.Params) && a >= 0 {
 						next.same[j.Params[k].X] = st.id(a)
 					}
 				}
-				walk(j.Body, next)
+				live := maps.Clone(entry[s.X])
+				for _, p := range j.Params {
+					live[p.X] = true
+				}
+				if k := fmt.Sprint(s.X, " ", next.key(live)); !visited[k] {
+					visited[k] = true
+					paths++
+					walk(j.Body, next)
+				}
 			}
 		}
 	}
@@ -590,11 +623,11 @@ func short(name string) string {
 	return strings.TrimSuffix(name, "._redArg")
 }
 
-// mentions returns, for each statement, the variables that may be used
-// after it, following jumps.
-func (c *checker) mentions(body []stmt, jps map[int]*stmt) map[*stmt]map[int]bool {
-	after := map[*stmt]map[int]bool{}
-	entry := map[int]map[int]bool{} // join point -> variables used from it
+// mentions returns the variables that may be used after each statement,
+// following jumps, and those used from each join point.
+func (c *checker) mentions(body []stmt, jps map[int]*stmt) (after map[*stmt]map[int]bool, entry map[int]map[int]bool) {
+	after = map[*stmt]map[int]bool{}
+	entry = map[int]map[int]bool{}
 	var walk func(body []stmt) map[int]bool
 	walk = func(body []stmt) map[int]bool {
 		live := map[int]bool{}
@@ -647,5 +680,5 @@ func (c *checker) mentions(body []stmt, jps map[int]*stmt) map[*stmt]map[int]boo
 	}
 	decl(body)
 	walk(body)
-	return after
+	return after, entry
 }
