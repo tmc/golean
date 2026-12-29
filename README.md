@@ -96,13 +96,6 @@ with a closed proposition. Check its axioms and provenance separately.
 | Compare builds and rehearse a Lean upgrade | [verification](docs/verification.md) and [rehearsal](docs/rehearsal.md) |
 | Check Lean sources and Go bridges | [vet tools](exp/README.md) |
 
-For a trusted agent client, start the experimental stdio MCP server from
-the GoLean checkout with an absolute path to a built project.
-
-```sh
-go run ./exp/cmd/golean-mcp -root "$PWD/examples/hello"
-```
-
 A closed tactic goal is provisional. Verify the proof against the intended
 statement and axiom policy. [Proofbench](exp/proofbench) compares workflows
 on a partial benchmark. [Challenge](exp/challenge) and the separate

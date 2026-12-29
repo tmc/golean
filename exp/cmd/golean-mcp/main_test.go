@@ -3,12 +3,16 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/golean/exp/internal/mcp"
 	"github.com/tmc/golean/lake"
@@ -17,7 +21,7 @@ import (
 
 func TestCLI_RefusesMissingRoot(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	err := run(t.Context(), nil, strings.NewReader(""), &stdout, &stderr)
+	err := run(t.Context(), nil, io.NopCloser(strings.NewReader("")), testOutput{&stdout, nil}, &stderr)
 	if err == nil {
 		t.Fatal("expected error when -root is omitted")
 	}
@@ -204,5 +208,48 @@ func TestCLI_SubprocessStdioRoundTrip(t *testing.T) {
 	_ = stdin.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("golean-mcp exited with error: %v (stderr=%q)", err, stderr.String())
+	}
+}
+
+type testOutput struct {
+	io.Writer
+	err error
+}
+
+func (w testOutput) Close() error { return w.err }
+
+type waitingReader struct {
+	*io.PipeReader
+	started chan struct{}
+}
+
+func (r waitingReader) Read(p []byte) (int, error) {
+	close(r.started)
+	return r.PipeReader.Read(p)
+}
+
+func TestCancelBlockedInput(t *testing.T) {
+	root := t.TempDir()
+	r, w := io.Pipe()
+	defer w.Close()
+	in := waitingReader{r, make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	want := errors.New("close output")
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"-root", root}, in, testOutput{io.Discard, want}, io.Discard) }()
+	select {
+	case <-in.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not read")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, want) || errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("shutdown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not stop")
 	}
 }

@@ -20,13 +20,36 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := stdio(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "golean-mcp: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func stdio(ctx context.Context) error {
+	in, err := stream(os.Stdin)
+	if err != nil {
+		return err
+	}
+	out, err := stream(os.Stdout)
+	if err != nil {
+		in.Close()
+		return err
+	}
+	return run(ctx, os.Args[1:], in, out, os.Stderr)
+}
+
+// run owns both protocol streams. Close must interrupt pending I/O.
+func run(ctx context.Context, args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr io.Writer) (err error) {
+	closed := make(chan error, 1)
+	closeStreams := func() { closed <- errors.Join(stdin.Close(), stdout.Close()) }
+	stop := context.AfterFunc(ctx, closeStreams)
+	defer func() {
+		if stop() {
+			closeStreams()
+		}
+		err = errors.Join(err, <-closed)
+	}()
 	fs := flag.NewFlagSet("golean-mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -70,21 +93,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	defer srv.Close()
-
-	done := make(chan error, 1)
-	go func() {
-		done <- srv.Serve(ctx, stdin, stdout)
-	}()
-
-	select {
-	case err := <-done:
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		_ = srv.Close()
-		return nil
+	// Run synchronously so no handler can outlive the server. Cancellation
+	// interrupts a blocked read or write even when the peer stays connected.
+	err = srv.Serve(ctx, stdin, stdout)
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe)) {
+		err = nil
 	}
+	return errors.Join(err, srv.Close())
 }

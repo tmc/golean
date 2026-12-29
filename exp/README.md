@@ -63,3 +63,17 @@ hashes match. The optional reference tests read `modules-before.jsonl` and
 `modules-after.jsonl` from `GOLEAN_TEST_DIFF_REFERENCE`.
 
 See [declaration indexes and verification manifests](../docs/verification.md) for offline lookups and fresh comparisons with reviewed snapshots.
+
+## Experimental MCP server
+
+Start the stdio server from the GoLean checkout with an absolute path
+to a built project.
+
+    go run ./exp/cmd/golean-mcp -root "$PWD/examples/hello"
+
+Only use trusted clients and projects. Tactics, elaborators and project
+code can execute with your permissions. The server owns its protocol
+pipes and closes them on cancellation. It waits for the active request
+to finish and reports cleanup errors on stderr. Integration tests exercise
+the protocol. The performance measurements for proof workers do not
+measure the effect of MCP on agent success rates.
