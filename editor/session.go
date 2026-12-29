@@ -20,6 +20,13 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
+// ErrSessionClosed indicates that the editor must be reopened.
+var ErrSessionClosed = errors.New("editor session is closed")
+
+// ErrStaleVersion indicates that Check needs a higher buffer version.
+// The rejected edit leaves the session unchanged.
+var ErrStaleVersion = errors.New("stale editor version")
+
 // Position uses zero-based lines and UTF-16 character offsets.
 type Position struct {
 	Line      int `json:"line"`
@@ -180,8 +187,11 @@ func (s *Session) close() {
 func (s *Session) Check(ctx context.Context, version int, text string, cursor *Position) (Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || version <= s.version {
-		return Report{}, errors.New("closed session or stale version")
+	if s.closed {
+		return Report{}, ErrSessionClosed
+	}
+	if version <= s.version {
+		return Report{}, ErrStaleVersion
 	}
 	if err := ctx.Err(); err != nil {
 		return Report{}, err

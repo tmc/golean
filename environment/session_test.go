@@ -3,6 +3,8 @@ package environment
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -122,4 +124,41 @@ func BenchmarkInspect(b *testing.B) {
 			}
 		}
 	})
+}
+
+// Feed a rejected request followed by a valid reply and a protocol error.
+func TestSessionRecovery(t *testing.T) {
+	in, requests := io.Pipe()
+	replies, out := io.Pipe()
+	defer replies.Close()
+	defer in.Close()
+	s := &Session{in: requests, out: bufio.NewReader(replies)}
+	defer s.Close()
+	go func() {
+		defer out.Close()
+		dec := json.NewDecoder(in)
+		for _, line := range []string{`error %s "missing"`, `query %s {"ok":true}`, `query %s {`} {
+			var req serveRequest
+			if err := dec.Decode(&req); err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(out, line+"\n", req.Nonce); err != nil {
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.Ping(ctx); !errors.Is(err, ErrQuery) {
+		t.Fatalf("rejection: %v", err)
+	}
+	if err := s.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ping(ctx); err == nil || errors.Is(err, ErrQuery) {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	if err := s.Ping(ctx); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("after protocol error: %v", err)
+	}
 }

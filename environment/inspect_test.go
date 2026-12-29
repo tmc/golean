@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,12 +104,25 @@ theorem foreign_thm : myForeignAxiom := myForeignWitness
 	if !slices.Contains(clean.TransitiveDeps, "helper") || !slices.Contains(clean.TypeTransitiveDeps, "helper") {
 		t.Fatalf("clean_thm missing helper in transitive deps: all=%v type=%v", clean.TransitiveDeps, clean.TypeTransitiveDeps)
 	}
+	wrong := tc
+	wrong.Profile.Revision = "wrong"
+	if bad, err := OpenSession(ctx, wrong, dir); err == nil {
+		bad.Close()
+		t.Fatal("session accepted wrong revision")
+	}
 	// Repeated queries share an import until the project changes.
 	sess, err := OpenSession(ctx, tc, dir)
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
 	defer sess.Close()
+	cmd := sess.cmd
+	if _, err := sess.Lookup(ctx, "Demo", "DefinitelyMissing"); !errors.Is(err, ErrQuery) {
+		t.Fatalf("missing declaration: %v", err)
+	}
+	if err := sess.Ping(ctx); err != nil || sess.cmd != cmd {
+		t.Fatalf("session did not recover from query error: %v", err)
+	}
 
 	t0 := time.Now()
 	sRows, err := sess.Inspect(ctx, "Demo", "clean_thm", "foreign_thm")

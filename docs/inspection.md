@@ -169,3 +169,21 @@ script and compiled modes. See [release checks](releases.md) for
 regeneration and runtime verification. The digest covers the main
 `libleanshared.so` file. Other libraries and the project must be trusted.
 Linux amd64 remains experimental and untested with 4.37.1.
+
+## Recovering from session errors
+
+Use `errors.Is` to choose the next action.
+
+| Error | Action |
+|---|---|
+| `environment.ErrQuery` | Correct the request and reuse the worker. |
+| `environment.ErrSessionClosed` | Open a new session. |
+| `editor.ErrStaleVersion` | Retry with a higher buffer version. |
+| `editor.ErrSessionClosed` | Reopen the file. |
+
+OpenSession checks Lake's selected Lean revision on every worker start.
+Its context bounds startup. Close the session explicitly when done.
+Cancellation during an exchange or a broken reply stream ends the session.
+The editor's Open context instead controls the server lifetime. When
+providing a command to OpenCommand, use exec.CommandContext. A failed
+exchange with a synthesis.Checker also requires a fresh checker.

@@ -19,6 +19,13 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
+// ErrSessionClosed indicates that a worker has been closed or invalidated.
+var ErrSessionClosed = errors.New("environment session is closed")
+
+// ErrQuery identifies a request rejected by a responsive session worker.
+// The next request can reuse the worker.
+var ErrQuery = errors.New("query")
+
 // Session reuses a Lean worker and one imported environment. Switching
 // modules or rebuilding project-local inputs starts a new worker. Reopen
 // after changing external dependencies, linked directories or native plugins.
@@ -51,7 +58,9 @@ func (b *stderrBuffer) Write(p []byte) (int, error) {
 }
 
 // OpenSession starts a persistent inspection worker for project directory root
-// using the verified toolchain tc. Close the session when finished.
+// using the verified toolchain tc. The context bounds startup only.
+// Close the session when finished. Canceling an in-flight exchange
+// closes the worker. Reopen after [ErrSessionClosed].
 func OpenSession(ctx context.Context, tc toolchain.Toolchain, root string) (*Session, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -84,6 +93,9 @@ func OpenSession(ctx context.Context, tc toolchain.Toolchain, root string) (*Ses
 }
 
 func (s *Session) start(ctx context.Context) error {
+	if err := lake.Check(ctx, s.tc, s.root); err != nil {
+		return err
+	}
 	args, err := queryArgs(ctx, s.tc, s.tmpDir)
 	if err != nil {
 		return err
@@ -255,7 +267,7 @@ func (s *Session) call(ctx context.Context, req serveRequest, out any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return errors.New("environment session is closed")
+		return ErrSessionClosed
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -300,7 +312,7 @@ func (s *Session) exchange(ctx context.Context, req serveRequest, out any) error
 
 	type result struct {
 		payload  []byte
-		queryErr string
+		queryErr error
 		ioErr    error
 	}
 	ch := make(chan result, 1)
@@ -330,10 +342,11 @@ func (s *Session) exchange(ctx context.Context, req serveRequest, out any) error
 			}
 			if rest, ok := bytes.CutPrefix(raw, errPrefix); ok {
 				var msg string
-				if err := json.Unmarshal(rest, &msg); err != nil {
-					msg = string(rest)
+				if err := json.Unmarshal(rest, &msg); err != nil || msg == "" {
+					ch <- result{ioErr: errors.New("invalid worker error response")}
+					return
 				}
-				ch <- result{queryErr: msg}
+				ch <- result{queryErr: fmt.Errorf("%w %s: %s", ErrQuery, req.Module, msg)}
 				return
 			}
 		}
@@ -348,10 +361,11 @@ func (s *Session) exchange(ctx context.Context, req serveRequest, out any) error
 			s.closeLocked()
 			return fmt.Errorf("environment session %s: %w", req.Op, r.ioErr)
 		}
-		if r.queryErr != "" {
-			return fmt.Errorf("query %s: %s", req.Module, r.queryErr)
+		if r.queryErr != nil {
+			return r.queryErr
 		}
 		if err := json.Unmarshal(r.payload, out); err != nil {
+			s.closeLocked()
 			return fmt.Errorf("decode %s response: %w", req.Op, err)
 		}
 		return nil

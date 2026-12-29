@@ -840,41 +840,19 @@ func (s *Session) execMutableLocked(ctx context.Context, req Request) (Result, e
 	res.Module = req.Module
 	switch req.Kind {
 	case KindList:
-		names, err := es.List(ctx, req.Module)
-		if err != nil {
-			if ctx.Err() != nil || !strings.HasPrefix(err.Error(), "query ") {
-				s.resetEnvSessionLocked()
-			}
-			return Result{}, err
-		}
-		res.Names = names
+		res.Names, err = es.List(ctx, req.Module)
 	case KindLookup:
-		d, err := es.Lookup(ctx, req.Module, req.Name)
-		if err != nil {
-			if ctx.Err() != nil || !strings.HasPrefix(err.Error(), "query ") {
-				s.resetEnvSessionLocked()
-			}
-			return Result{}, err
-		}
-		res.Declaration = d
+		res.Declaration, err = es.Lookup(ctx, req.Module, req.Name)
 	case KindSummary:
-		rows, err := es.Summarize(ctx, req.Module, req.Names...)
-		if err != nil {
-			if ctx.Err() != nil || !strings.HasPrefix(err.Error(), "query ") {
-				s.resetEnvSessionLocked()
-			}
-			return Result{}, err
-		}
-		res.Summaries = rows
+		res.Summaries, err = es.Summarize(ctx, req.Module, req.Names...)
 	case KindInspect:
-		rows, err := es.Inspect(ctx, req.Module, req.Names...)
-		if err != nil {
-			if ctx.Err() != nil || !strings.HasPrefix(err.Error(), "query ") {
-				s.resetEnvSessionLocked()
-			}
-			return Result{}, err
+		res.Inspections, err = es.Inspect(ctx, req.Module, req.Names...)
+	}
+	if err != nil {
+		if ctx.Err() != nil || !errors.Is(err, environment.ErrQuery) {
+			s.resetEnvSessionLocked()
 		}
-		res.Inspections = rows
+		return Result{}, err
 	}
 
 	s.envModule = req.Module

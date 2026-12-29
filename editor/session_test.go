@@ -3,6 +3,7 @@ package editor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -60,5 +61,16 @@ func TestImportedChange(t *testing.T) {
 	after, err := inputs(dir)
 	if err != nil || before == after {
 		t.Fatal("stale helper snapshot", err)
+	}
+}
+
+func TestVersionAndClosedErrors(t *testing.T) {
+	s := &Session{version: 2}
+	if _, err := s.Check(t.Context(), 2, "", nil); !errors.Is(err, ErrStaleVersion) || s.closed || s.version != 2 {
+		t.Fatalf("repeated version: %v", err)
+	}
+	s.closed = true
+	if _, err := s.Check(t.Context(), 2, "", nil); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("closed session: %v", err)
 	}
 }
