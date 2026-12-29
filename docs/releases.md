@@ -144,3 +144,18 @@ go test -C exp/fuzztape -count=1 ./...
 
 Record the commit, archive checksum, platform results and any unrun
 checks alongside the release notes. The short run omits live Lean checks.
+
+## Local test loops
+
+Run `GOWORK=off go test -short ./...` to skip native probe builds,
+C comparisons, the live language server and installed-toolchain CLI cases.
+
+Run `GOWORK=off go test ./...` for local development. It includes native
+checks when available and exercises batch mutation detection without
+starting Lean workers for each case.
+
+Set `GOLEAN_TEST_RELEASE` to enable live project tests for one installed
+release. For example, run `GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test ./exp/proofstate -run TestLiveSession`.
+The CI matrix runs the cross-version replay once per release. The MCP,
+search, proof trace and proof benchmark fixtures use v4.37.1. Run the
+[optional Fuzztape suite](../exp/fuzztape) from its own module.

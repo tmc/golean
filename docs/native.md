@@ -45,3 +45,36 @@ The tests build `testdata/Probe.lean` with the toolchain on `PATH` and
 cover scalars, strings, big naturals, constructors, IO results, panics,
 goroutines, reference-count leaks, the C layout the object operations
 assume, and running Lean's elaborator on source text.
+
+## Generating Go bindings
+
+Build the [Hello module](../README.md#inspect-and-verify) first.
+
+```sh
+golean bind examples/hello Hello main | cmp - examples/hello/hello_gen.go
+GOLEAN_TEST_HELLO=1 go test ./examples/hello ./environment
+```
+
+Bind reads direct exports from the built module. It rejects nullary
+definitions because Lean emits them as data. It checks Lean types and
+compiler IR for UInt8, UInt16, UInt32, UInt64, Bool, String, ByteArray and
+`Option UInt64`. Byte arrays are copied to and from Go byte slices. A nil
+`*uint64` represents `none`. Bind also accepts nontrivial structures with
+supported scalar fields when their constructor layout is known.
+[Arrays and fallible results](bind-types.md) describes supported
+`Array UInt64`, `Array String` and `Except String` signatures.
+
+Use simple module names with ASCII letters and digits. Build the shared library and
+regenerate the Go file from the same source. Open checks the runtime, but
+cannot detect a stale export signature in your library. Initialize only
+one module per process. Pass valid UTF-8 strings.
+
+### Trust and failure modes
+
+Only load trusted libraries built for the pinned release. Initialize
+checks the release after loading and starting the runtime. The native
+example has run on macOS arm64 and Linux arm64.
+
+A Lean panic returns a default value without telling Go, an internal Lean
+panic exits the process, and a call that does not terminate cannot be
+interrupted. For Lean code that can fail, run it in a subprocess instead.
