@@ -142,3 +142,7 @@ for the difference between project pins and native profiles.
 Run `GOWORK=off go test -short ./...` for fast local checks or
 `GOWORK=off go test ./...` for the default suite. See
 [release checks](docs/releases.md) for live Lean tests and regeneration.
+
+## License
+
+[BSD-3-Clause](LICENSE). See [NOTICE](NOTICE) for attribution.
