@@ -21,6 +21,7 @@ var dump []byte
 
 // A Report holds the findings for a set of modules.
 type Report struct {
+	Checked  int       `json:"checked"` // functions checked
 	Findings []Finding `json:"findings"`
 
 	// Incomplete names functions with too many paths to check for copies.
@@ -44,8 +45,7 @@ func Inspect(ctx context.Context, dir string, modules ...string) (*Report, error
 	if err != nil {
 		return nil, err
 	}
-	fs, incomplete := check(p)
-	return &Report{fs, incomplete}, nil
+	return check(p), nil
 }
 
 func dumpIR(ctx context.Context, tc toolchain.Toolchain, dir string, modules []string) ([]byte, error) {

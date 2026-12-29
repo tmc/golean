@@ -50,6 +50,7 @@ func (f Finding) Likely() bool {
 type checker struct {
 	*program
 	updates  map[string][]bool // parameters whose value is updated in place
+	returns  map[string]alias  // what each function's result holds
 	readOnly map[string][]bool // owned parameters that are only read
 	closures map[string][]bool // parameters the project passes a closure to
 	loop     map[string]bool   // functions that can run repeatedly
@@ -58,8 +59,8 @@ type checker struct {
 	capped   map[string]bool // functions with too many paths to walk
 }
 
-func check(p *program) ([]Finding, []string) {
-	c := &checker{program: p, updates: map[string][]bool{}, readOnly: map[string][]bool{}, closures: map[string][]bool{},
+func check(p *program) *Report {
+	c := &checker{program: p, updates: map[string][]bool{}, returns: map[string]alias{}, readOnly: map[string][]bool{}, closures: map[string][]bool{},
 		found: map[Finding]bool{}, capped: map[string]bool{}}
 	c.findLoops()
 	c.findTasks()
@@ -76,8 +77,10 @@ func check(p *program) ([]Finding, []string) {
 		}
 	}
 	c.reach(live)
+	checked := 0
 	for _, d := range p.decls {
 		if live[d.Name] && d.Own && d.Body != nil && !strings.HasSuffix(d.Name, "._boxed") {
+			checked++
 			c.checkCopies(d)
 			c.checkReadOnly(d)
 			c.checkLoopCosts(d)
@@ -96,14 +99,15 @@ func check(p *program) ([]Finding, []string) {
 	})
 	capped := []string{}
 	for n := range c.capped {
-		capped = append(capped, n)
+		capped = append(capped, public(n))
 	}
 	sort.Strings(capped)
-	return fs, capped
+	return &Report{checked, fs, capped}
 }
 
 func (c *checker) report(d *decl, check, format string, args ...any) {
 	name, line := c.source(d.Name)
+	name = public(name)
 	c.found[Finding{line, check, name, c.loop[d.Name], c.task[d.Name], fmt.Sprintf(format, args...)}] = true
 }
 
@@ -244,12 +248,16 @@ func (c *checker) updated(callee string, i int) bool {
 	if j, ok := mutator(callee); ok {
 		return i == j
 	}
+	// Mapping a shared array copies it once, but visits every element anyway.
+	if strings.Contains(callee, "Array.mapMUnsafe.map") || strings.Contains(callee, "Array.mapFinIdxMUnsafe.map") {
+		return false
+	}
 	u := c.updates[callee]
 	return i < len(u) && u[i]
 }
 
-// summarize computes updates, a least fixed point, and readOnly, a
-// greatest one, over all functions.
+// summarize computes updates and returns, least fixed points, and
+// readOnly, a greatest one, over all functions.
 func (c *checker) summarize() {
 	for n, d := range c.decls {
 		c.updates[n] = make([]bool, len(d.Params))
@@ -259,43 +267,93 @@ func (c *checker) summarize() {
 		}
 		c.readOnly[n] = ro
 	}
-	for changed := true; changed; {
-		changed = false
-		for n, d := range c.decls {
-			if d.Body == nil {
-				continue
-			}
-			from := origins(d)
-			each(d.Body, func(s *stmt) {
-				if s.E != "call" {
-					return
+	// Visit each function, then again when the summary of one it calls changes.
+	callers := map[string][]string{}
+	queued := map[string]bool{}
+	var todo []string
+	for _, n := range slices.Sorted(maps.Keys(c.decls)) {
+		if c.decls[n].Body == nil {
+			continue
+		}
+		todo = append(todo, n)
+		queued[n] = true
+		for m := range c.decls[n].calls {
+			callers[m] = append(callers[m], n)
+		}
+	}
+	for len(todo) > 0 {
+		n := todo[0]
+		todo = todo[1:]
+		queued[n] = false
+		d := c.decls[n]
+		changed := false
+		from := c.origins(d)
+		each(d.Body, func(s *stmt) {
+			if s.Op == "ret" {
+				for a := range from[s.Args[0]] {
+					if c.returns[n] == nil {
+						c.returns[n] = alias{}
+					}
+					if !c.returns[n][a] {
+						c.returns[n][a], changed = true, true
+					}
 				}
-				for i, a := range s.Args {
-					if c.updated(s.Fn, i) {
-						for p := range from[a] {
-							if !c.updates[n][p] {
-								c.updates[n][p], changed = true, true
-							}
+			}
+			if s.E != "call" {
+				return
+			}
+			for i, a := range s.Args {
+				if c.updated(s.Fn, i) {
+					for o := range from[a] {
+						if o.at == "" && !c.updates[n][o.param] {
+							c.updates[n][o.param], changed = true, true
 						}
 					}
 				}
-			})
-			for i, p := range d.Params {
-				if c.readOnly[n][i] && c.consumes(d.Body, p.X) {
-					c.readOnly[n][i], changed = false, true
+			}
+		})
+		for i, p := range d.Params {
+			if c.readOnly[n][i] && c.consumes(d.Body, p.X) {
+				c.readOnly[n][i], changed = false, true
+			}
+		}
+		if changed {
+			for _, m := range callers[n] {
+				if !queued[m] {
+					queued[m] = true
+					todo = append(todo, m)
 				}
 			}
 		}
 	}
 }
 
-// origins maps each variable to the parameters whose storage it may be,
-// following projections and join points.
-func origins(d *decl) map[int]map[int]bool {
-	from := map[int]map[int]bool{}
+// An origin says that the part of a value at one path is the part of a
+// parameter at another. A path is a sequence of field numbers, one byte
+// each; the empty path is the whole value.
+type origin struct {
+	at    string
+	param int
+	part  string
+}
+
+type alias map[origin]bool
+
+// Limits on path lengths, which recursive types would make unbounded.
+// They are enough for a record inside the pair inside the Except that a
+// state monad returns.
+const (
+	maxAt   = 3
+	maxPart = 1
+)
+
+// origins maps each variable to the parts of parameters it is known to
+// hold, following fields, join points and the results of calls.
+func (c *checker) origins(d *decl) map[int]alias {
+	from := map[int]alias{}
 	for i, p := range d.Params {
 		if p.object() {
-			from[p.X] = map[int]bool{i: true}
+			from[p.X] = alias{{"", i, ""}: true}
 		}
 	}
 	jps := map[int][]param{}
@@ -306,24 +364,60 @@ func origins(d *decl) map[int]map[int]bool {
 	})
 	for changed := true; changed; {
 		changed = false
-		add := func(x, y int) {
-			for p := range from[y] {
-				if !from[x][p] {
-					if from[x] == nil {
-						from[x] = map[int]bool{}
-					}
-					from[x][p], changed = true, true
-				}
+		add := func(x int, o origin) {
+			if len(o.at) > maxAt || len(o.part) > maxPart || from[x][o] {
+				return
 			}
+			if from[x] == nil {
+				from[x] = alias{}
+			}
+			from[x][o], changed = true, true
 		}
 		each(d.Body, func(s *stmt) {
 			switch {
 			case s.E == "proj":
-				add(s.X, s.Args[0])
+				i := string([]byte{byte(s.I)})
+				for o := range from[s.Args[0]] {
+					if o.at == "" {
+						add(s.X, origin{"", o.param, o.part + i})
+					} else if at, ok := strings.CutPrefix(o.at, i); ok {
+						add(s.X, origin{at, o.param, o.part})
+					}
+				}
+			case s.E == "ctor", s.E == "reuse":
+				args := s.Args
+				if s.E == "reuse" {
+					args = args[1:]
+				}
+				for i, a := range args {
+					for o := range from[a] {
+						add(s.X, origin{string([]byte{byte(i)}) + o.at, o.param, o.part})
+					}
+				}
+			case s.E == "call":
+				if i, ok := mutator(s.Fn); ok && i < len(s.Args) {
+					for o := range from[s.Args[i]] {
+						add(s.X, o)
+					}
+				}
+				for r := range c.returns[s.Fn] {
+					if r.param >= len(s.Args) {
+						continue
+					}
+					for o := range from[s.Args[r.param]] {
+						if part, ok := strings.CutPrefix(r.part, o.at); ok {
+							add(s.X, origin{r.at, o.param, o.part + part})
+						} else if at, ok := strings.CutPrefix(o.at, r.part); ok {
+							add(s.X, origin{r.at + at, o.param, o.part})
+						}
+					}
+				}
 			case s.Op == "jmp":
 				for i, a := range s.Args {
 					if ps := jps[s.X]; i < len(ps) {
-						add(ps[i].X, a)
+						for o := range from[a] {
+							add(ps[i].X, o)
+						}
 					}
 				}
 			}
@@ -391,7 +485,7 @@ func (c *checker) checkReadOnly(d *decl) {
 	})
 }
 
-func first(s string, _ int) string { return s }
+func first(s string, _ int) string { return public(s) }
 
 func increments(body []stmt, x int) bool {
 	found := false
@@ -620,7 +714,17 @@ func short(name string) string {
 	if i := strings.Index(name, "._at_."); i >= 0 {
 		name = name[:i]
 	}
-	return strings.TrimSuffix(name, "._redArg")
+	return public(strings.TrimSuffix(name, "._redArg"))
+}
+
+// public returns name without the prefix that marks it as private.
+func public(name string) string {
+	if strings.HasPrefix(name, "_private.") {
+		if _, s, ok := strings.Cut(name, ".0."); ok {
+			return s
+		}
+	}
+	return name
 }
 
 // mentions returns the variables that may be used after each statement,

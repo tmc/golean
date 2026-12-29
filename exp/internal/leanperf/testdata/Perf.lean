@@ -1,3 +1,5 @@
+module
+
 /-! Pairs of functions that differ only in one hidden cost. -/
 
 structure Log where
@@ -51,3 +53,21 @@ partial def boxLoop (xs : Array UInt64) (i : UInt64) : Array UInt64 :=
 
 partial def flatLoop (xs : ByteArray) (i : UInt64) : ByteArray :=
   if i == 0 then xs else flatLoop (xs.push i.toUInt8) (i - 1)
+
+/-- Returns its state, unchanged or not, inside a result. -/
+@[noinline] def checkItem (x : Nat) : StateT Log (EIO String) Unit := do
+  if x == 0 then throw "zero"
+  modify fun s => { s with count := s.count + x }
+
+@[noinline] def addItem (x : Nat) : StateT Log (EIO String) Unit := do
+  checkItem x
+  modify fun s => { s with items := s.items.push x }
+
+/-- The handler needs the state from before the attempt, so addItem copies. -/
+def tryLoop (xs : Array Nat) : StateT Log (EIO String) Unit := do
+  for x in xs do
+    try addItem x catch _ => pure ()
+
+def plainLoop (xs : Array Nat) : StateT Log (EIO String) Unit := do
+  for x in xs do
+    addItem x

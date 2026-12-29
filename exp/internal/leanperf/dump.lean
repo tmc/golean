@@ -72,7 +72,8 @@ unsafe def main (argv : List String) : IO Unit := do
   let mut lines : NameMap Nat := {}
   for m in mods do
     let some i := env.getModuleIdx? m | throw (IO.userError s!"module {m} not found")
-    for d in IR.declMapExt.getModuleEntries env i do
+    -- Files with a `module` header list private functions only in their IR.
+    for d in IR.declMapExt.getModuleIREntries env i ++ IR.declMapExt.getModuleEntries env i do
       todo := todo.push d.name
       own := own.insert d.name
     for (n, r) in declRangeExt.getModuleEntries env i do

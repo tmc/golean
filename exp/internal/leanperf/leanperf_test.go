@@ -20,6 +20,7 @@ var want = []string{
 	"borrow ownedLoop likely",
 	"closure closureLoop",
 	"box boxLoop",
+	"copy tryLoop likely",
 }
 
 func summary(fs []Finding) []string {
@@ -45,16 +46,16 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs, incomplete := check(p)
-	if got := summary(fs); !slices.Equal(got, want) {
+	r := check(p)
+	if got := summary(r.Findings); !slices.Equal(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)
 	}
-	if len(incomplete) > 0 {
-		t.Errorf("incomplete: %q", incomplete)
+	if len(r.Incomplete) > 0 {
+		t.Errorf("incomplete: %q", r.Incomplete)
 	}
 	const detail = "Array.push updates field 1 of a, which is used again later: this copies it"
-	if fs[0].Detail != detail {
-		t.Errorf("detail = %q, want %q", fs[0].Detail, detail)
+	if got := r.Findings[0].Detail; got != detail {
+		t.Errorf("detail = %q, want %q", got, detail)
 	}
 }
 

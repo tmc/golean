@@ -59,6 +59,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 // report prints r and returns the exit code.
 func report(r *leanperf.Report, all, jsonOut bool, stdout, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "leanperf: checked %d functions\n", r.Checked)
 	shown := []leanperf.Finding{}
 	for _, f := range r.Findings {
 		if all || f.Likely() {
