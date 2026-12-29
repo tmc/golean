@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmc/golean/lake"
@@ -54,6 +55,39 @@ func TestCheck(t *testing.T) {
 	const detail = "Array.push updates field 1 of a, which is used again later: this copies it"
 	if fs[0].Detail != detail {
 		t.Errorf("detail = %q, want %q", fs[0].Detail, detail)
+	}
+}
+
+func TestRead(t *testing.T) {
+	const decl = `{"name":"f","params":[],"own":true}` + "\n"
+	const end = `{"lines":{}}` + "\n"
+	tests := []struct {
+		name, in string
+		err      string // empty if the input is valid
+	}{
+		{"empty module", end, ""},
+		{"declaration", decl + end, ""},
+		{"no output", "", "missing final record"},
+		{"cut after a record", decl, "missing final record"},
+		{"cut within a record", decl[:12], "unexpected end of JSON input"},
+		{"two final records", end + end, "data after final record"},
+		{"declaration after end", end + decl, "data after final record"},
+		{"duplicate declaration", decl + decl + end, "duplicate declaration f"},
+		{"no name", "{}\n" + end, "declaration without a name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := read(strings.NewReader(tt.in))
+			if tt.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("error = %v, want %q", err, tt.err)
+			}
+		})
 	}
 }
 

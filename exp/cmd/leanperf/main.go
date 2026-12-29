@@ -54,14 +54,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "leanperf: %v\n", err)
 		return 2
 	}
+	return report(r, *all, *jsonOut, stdout, stderr)
+}
+
+// report prints r and returns the exit code.
+func report(r *leanperf.Report, all, jsonOut bool, stdout, stderr io.Writer) int {
 	shown := []leanperf.Finding{}
 	for _, f := range r.Findings {
-		if *all || f.Likely() {
+		if all || f.Likely() {
 			shown = append(shown, f)
 		}
 	}
 	r.Findings = shown
-	if *jsonOut {
+	if jsonOut {
 		if err := json.NewEncoder(stdout).Encode(r); err != nil {
 			fmt.Fprintf(stderr, "leanperf: %v\n", err)
 			return 2

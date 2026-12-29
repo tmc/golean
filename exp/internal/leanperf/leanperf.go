@@ -59,6 +59,7 @@ func dumpIR(ctx context.Context, tc toolchain.Toolchain, dir string, modules []s
 		return nil, err
 	}
 	cmd := lake.Command(ctx, tc, dir, append([]string{"env", "lean", "--run", file}, modules...)...)
+	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

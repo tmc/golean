@@ -58,9 +58,12 @@ type program struct {
 	lines map[string]int
 }
 
+// read reads the output of dump.lean. A final record of declaration lines
+// marks the end, so that a dump cut short is not taken for a clean one.
 func read(r io.Reader) (*program, error) {
 	p := &program{decls: map[string]*decl{}, lines: map[string]int{}}
 	br := bufio.NewReader(r)
+	done := false
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 1 {
@@ -71,9 +74,17 @@ func read(r io.Reader) (*program, error) {
 			if err := json.Unmarshal(line, &d); err != nil {
 				return nil, fmt.Errorf("read IR: %w", err)
 			}
-			if d.Lines != nil {
+			switch {
+			case done:
+				return nil, fmt.Errorf("read IR: data after final record")
+			case d.Lines != nil:
 				p.lines = d.Lines
-			} else {
+				done = true
+			case d.Name == "":
+				return nil, fmt.Errorf("read IR: declaration without a name")
+			case p.decls[d.Name] != nil:
+				return nil, fmt.Errorf("read IR: duplicate declaration %s", d.Name)
+			default:
 				p.decls[d.Name] = &d.decl
 			}
 		}
@@ -81,8 +92,11 @@ func read(r io.Reader) (*program, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read IR: %w", err)
 		}
+	}
+	if !done {
+		return nil, fmt.Errorf("read IR: missing final record")
 	}
 	for _, d := range p.decls {
 		d.calls = map[string]bool{}
