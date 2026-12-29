@@ -3,7 +3,7 @@
 // GoLean using github.com/tmc/fuzztape.
 //
 // This package lives in an isolated nested Go module (exp/fuzztape/go.mod) so
-// GoLean's root module stays dependency-free while this harness exercises
+// the root module stays independent of Fuzztape while this harness exercises
 // exp/proofstate and exp/challenge with real Lean 4.37.1 workers, corpus
 // persistence, and replay tokens.
 //
@@ -18,6 +18,6 @@
 //     [RefutePredictive], [RefuteEqualityTable]) generate typed candidate
 //     inputs via fuzztape.Gen, shrink counterexamples under failure-preserving
 //     predicates, emit corpus files and replay tokens, link them through
-//     challenge.TapeLink and golean.prooftrace/v1 JSON artifacts, and replay
+//     challenge.TapeLink and golean.fuzztape/v1 JSON artifacts, and replay
 //     reduced witnesses independently.
 package fuzztape

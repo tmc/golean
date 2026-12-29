@@ -16,15 +16,14 @@ import (
 	"github.com/tmc/golean/exp/proofstate"
 )
 
-// ProofTraceSchema is the versioned JSON schema identifier shared with
-// golean.prooftrace/v1 artifacts.
-const ProofTraceSchema = "golean.prooftrace/v1"
+// ProofTraceSchema identifies challenge artifacts, distinct from prooftrace.Trace.
+const ProofTraceSchema = "golean.fuzztape/v1"
 
 // GeneratorRev identifies the typed generator encoding version recorded in
 // challenge.TapeLink records.
 const GeneratorRev = "exp/fuzztape/v1"
 
-// TapeRef mirrors the compact fuzztape reference carried by golean.prooftrace/v1
+// TapeRef mirrors the compact fuzztape reference carried by golean.fuzztape/v1
 // JSON trace artifacts.
 type TapeRef struct {
 	CorpusPath  string `json:"corpus_path"`
@@ -33,8 +32,7 @@ type TapeRef struct {
 }
 
 // TraceArtifact links a challenge verdict, optional proofstate binding, and
-// fuzztape original/reduced tapes in a JSON format compatible with
-// golean.prooftrace/v1.
+// fuzztape original/reduced tapes in one JSON record.
 type TraceArtifact struct {
 	Schema      string              `json:"schema"`
 	ID          string              `json:"id"`

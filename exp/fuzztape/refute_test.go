@@ -9,6 +9,7 @@ import (
 	ftcorpus "github.com/tmc/fuzztape/corpus"
 	"github.com/tmc/golean/exp/challenge"
 	expft "github.com/tmc/golean/exp/fuzztape"
+	"github.com/tmc/golean/exp/prooftrace"
 )
 
 func TestRefuteMissingPremiseLeftCancel(t *testing.T) {
@@ -274,5 +275,12 @@ func verifyRefutationArtifacts(
 	}
 	if got.Schema != expft.ProofTraceSchema || got.FuzztapeRef == nil || got.FuzztapeRef.ReplayToken != replayToken || got.FuzztapeRef.SHA256 != link.ReducedSHA256 {
 		t.Fatalf("TraceArtifact round-trip mismatch: %+v", got)
+	}
+}
+
+func TestTraceArtifactSchema(t *testing.T) {
+	art := expft.BuildTraceArtifact("case", "True", nil, nil, &challenge.Result{})
+	if art.Schema == prooftrace.Schema || art.Schema != "golean.fuzztape/v1" {
+		t.Fatalf("challenge artifact has schema %q", art.Schema)
 	}
 }

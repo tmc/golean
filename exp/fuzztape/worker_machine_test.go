@@ -327,7 +327,7 @@ func TestWorkerSeededFaultShrinkAndReplay(t *testing.T) {
 			t.Fatalf("corpus.Seeds: err=%v count=%d", err, len(seeds))
 		}
 
-		// Build challenge.TapeLink and golean.prooftrace/v1 JSON trace artifact.
+		// Build challenge.TapeLink and golean.fuzztape/v1 JSON trace artifact.
 		link := challenge.NewTapeLink(origTape, reducedTape, tok, redPath, expft.GeneratorRev, 20261227)
 		if link.OriginalLen != len(origTape) || link.ReducedLen != len(reducedTape) || link.OriginalSHA256 == "" || link.ReducedSHA256 == "" {
 			t.Fatalf("incomplete TapeLink: %+v", link)

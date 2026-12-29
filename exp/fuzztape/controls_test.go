@@ -37,7 +37,7 @@ func TestPairedControlsSuite(t *testing.T) {
 	corpusDir := filepath.Join(t.TempDir(), "controls_corpus")
 
 	report := ControlMatrixReport{
-		Schema: expft.ProofTraceSchema,
+		Schema: "golean.fuzztape.controls/v1",
 	}
 
 	recordPair := func(name string, expected challenge.FailureClass, clean, mut challenge.Result, replayOK bool, notes string) {
