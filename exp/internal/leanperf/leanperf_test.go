@@ -53,7 +53,7 @@ func TestCheck(t *testing.T) {
 	if len(r.Incomplete) > 0 {
 		t.Errorf("incomplete: %q", r.Incomplete)
 	}
-	const detail = "Array.push updates field 1 of a, which is used again later: this copies it"
+	const detail = "Array.push updates field 1 of a, which is used again later: this copies it; only its size is used, so read that first"
 	if got := r.Findings[0].Detail; got != detail {
 		t.Errorf("detail = %q, want %q", got, detail)
 	}

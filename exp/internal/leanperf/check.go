@@ -18,6 +18,16 @@ var mutators = map[string]int{
 	"FloatArray.push":     0, "FloatArray.set": 0, "FloatArray.set!": 0, "FloatArray.uset": 0,
 }
 
+// cheap lists functions whose updates of shared values are not reported.
+var cheap = []string{
+	// These visit every element anyway.
+	"Array.mapMUnsafe.map", "Array.mapFinIdxMUnsafe.map",
+	// These are meant to be shared, and copy only small nodes.
+	"Lean.PersistentHashMap.", "Lean.PersistentArray.",
+	// This is nearly always part of reporting an error.
+	"Lean.MessageData.ofSyntax",
+}
+
 func mutator(name string) (int, bool) {
 	if i, ok := mutators[name]; ok {
 		return i, true
@@ -248,9 +258,10 @@ func (c *checker) updated(callee string, i int) bool {
 	if j, ok := mutator(callee); ok {
 		return i == j
 	}
-	// Mapping a shared array copies it once, but visits every element anyway.
-	if strings.Contains(callee, "Array.mapMUnsafe.map") || strings.Contains(callee, "Array.mapFinIdxMUnsafe.map") {
-		return false
+	for _, s := range cheap {
+		if strings.Contains(callee, s) {
+			return false
+		}
 	}
 	u := c.updates[callee]
 	return i < len(u) && u[i]
@@ -561,6 +572,20 @@ func (st *state) key(live map[int]bool) string {
 	return b.String()
 }
 
+// among reports whether vars includes x or another name for it.
+func (st *state) among(x int, vars map[int]bool) bool {
+	for y := range vars {
+		if st.id(y) == x {
+			return true
+		}
+	}
+	return false
+}
+
+func readsSize(s *stmt) bool {
+	return s.E == "call" && (s.Fn == "Array.size" || s.Fn == "Array.usize" || s.Fn == "ByteArray.size")
+}
+
 const maxPaths = 20000
 
 // checkCopies walks the paths of d and reports in-place updates of values
@@ -582,7 +607,10 @@ func (c *checker) checkCopies(d *decl) {
 			jps[s.X] = s
 		}
 	})
-	later, entry := c.mentions(d.Body, jps)
+	later, entry := mentions(d.Body, jps, func(*stmt) bool { return false })
+	// What is used later other than to read its size or drop it.
+	needed, _ := mentions(d.Body, jps, func(s *stmt) bool { return s.Op == "dec" || readsSize(s) })
+	undropped, _ := mentions(d.Body, jps, func(s *stmt) bool { return s.Op == "dec" })
 	visited := map[string]bool{} // join points, by the state on entry
 	paths := 0
 	type spot struct {
@@ -678,7 +706,11 @@ func (c *checker) checkCopies(d *decl) {
 						}
 						if h := holder(st, a, live); h != "" && !seen[spot{s, h}] {
 							seen[spot{s, h}] = true
-							c.report(d, "copy", "%s updates %s: this copies it", short(s.Fn), h)
+							advice := ""
+							if x := st.id(a); live[x] && !st.among(x, needed[s]) && st.among(x, undropped[s]) {
+								advice = "; only its size is used, so read that first"
+							}
+							c.report(d, "copy", "%s updates %s: this copies it%s", short(s.Fn), h, advice)
 						}
 					}
 				}
@@ -727,9 +759,18 @@ func public(name string) string {
 	return name
 }
 
+// defined returns the variable that s defines, or -1.
+func defined(s *stmt) int {
+	if s.Op == "let" {
+		return s.X
+	}
+	return -1
+}
+
 // mentions returns the variables that may be used after each statement,
-// following jumps, and those used from each join point.
-func (c *checker) mentions(body []stmt, jps map[int]*stmt) (after map[*stmt]map[int]bool, entry map[int]map[int]bool) {
+// following jumps, and those used from each join point. It ignores uses by
+// statements for which skip is true.
+func mentions(body []stmt, jps map[int]*stmt, skip func(*stmt) bool) (after map[*stmt]map[int]bool, entry map[int]map[int]bool) {
 	after = map[*stmt]map[int]bool{}
 	entry = map[int]map[int]bool{}
 	var walk func(body []stmt) map[int]bool
@@ -738,6 +779,10 @@ func (c *checker) mentions(body []stmt, jps map[int]*stmt) (after map[*stmt]map[
 		for i := len(body) - 1; i >= 0; i-- {
 			s := &body[i]
 			after[s] = maps.Clone(live)
+			if skip(s) {
+				delete(live, defined(s))
+				continue
+			}
 			switch s.Op {
 			case "let":
 				delete(live, s.X)

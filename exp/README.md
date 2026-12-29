@@ -77,6 +77,10 @@ something else still refers to, and parameters that tasks take ownership
 of but only read. Use `-all` for boxed numbers, loops that call closures,
 other parameters that could be borrowed, and code outside loops.
 
+Start with findings that say only a value's size is used later. Reading
+the size before the update avoids that copy. Many others are deliberate,
+such as keeping an old state to return to after a failure.
+
 Findings are hints from the compiler's IR. Whether an update copies
 depends on reference counts at run time, and leanperf does not know how
 often code runs. Some copies are intended, such as growing a buffer.
