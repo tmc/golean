@@ -354,8 +354,11 @@ func Open(ctx context.Context, dir string, opts Options) (*Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := lake.Check(ctx, tc, absRoot); err != nil {
-			return nil, err
+		// OpenSession checks Lake whenever it starts a mutable worker.
+		if opts.Mode == ModeImmutable {
+			if err := lake.Check(ctx, tc, absRoot); err != nil {
+				return nil, err
+			}
 		}
 	}
 
