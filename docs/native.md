@@ -78,3 +78,12 @@ example has run on macOS arm64 and Linux arm64.
 A Lean panic returns a default value without telling Go, an internal Lean
 panic exits the process, and a call that does not terminate cannot be
 interrupted. For Lean code that can fail, run it in a subprocess instead.
+
+### Startup failures
+
+GoLean resolves every module initializer before starting the runtime.
+Correct invalid bindings and try again. Once Lean startup has begun, an
+error is terminal for the process. Both Initialize and Version retain
+that failure. ErrInitialized means a previous initialization succeeded.
+Use a fresh process to recover from failed startup. Keep loaded libraries
+alive for as long as bound functions can run.

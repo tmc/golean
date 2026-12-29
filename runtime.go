@@ -23,6 +23,7 @@ var (
 	mu          sync.Mutex
 	shared      uintptr // libleanshared handle
 	initialized bool
+	initErr     error // terminal failure after entering the runtime
 
 	initRuntime   func()
 	initInit      func(uint8) Object
@@ -68,7 +69,8 @@ func Load(path string) error {
 		{&ioErrToString, "lean_io_error_to_string"},
 	} {
 		if err := register(h, s.fn, s.name); err != nil {
-			return err
+			// Release only our reference. liblean owns its own handle.
+			return errors.Join(err, purego.Dlclose(h))
 		}
 	}
 	shared = h
@@ -142,7 +144,8 @@ type Library struct {
 }
 
 // Open opens the Lean shared library at path. It calls Load first if
-// libleanshared is not open yet.
+// libleanshared is not open yet. Bound functions may outlive the Library,
+// so a successful load keeps the library open for the life of the process.
 func Open(path string) (*Library, error) {
 	if err := Load(""); err != nil {
 		return nil, err
@@ -175,7 +178,9 @@ type Module struct {
 // after the first call. It also starts Lean's task manager.
 //
 // Initialize fails if the loaded runtime is not the release whose headers
-// liblean was generated from.
+// liblean was generated from. Invalid module bindings can be corrected
+// before startup. Once startup begins, a failure is permanent. Further
+// calls to Initialize or Version return that failure. Use a fresh process.
 func Initialize(mods ...Module) error {
 	if err := Load(""); err != nil {
 		return err
@@ -185,8 +190,30 @@ func Initialize(mods ...Module) error {
 	if initialized {
 		return ErrInitialized
 	}
+	if initErr != nil {
+		return initErr
+	}
+	// Resolve every entry point before making irreversible runtime changes.
+	inits := make([]func(uint8) Object, len(mods))
+	for i, m := range mods {
+		if m.Library == nil || m.Library.handle == 0 || m.Name == "" {
+			return fmt.Errorf("lean: invalid module %d", i)
+		}
+		if err := m.Library.Func(&inits[i], "initialize_"+m.Name); err != nil {
+			return err
+		}
+	}
+	initErr = errors.New("lean: runtime initialization interrupted")
+	if err := initialize(mods, inits); err != nil {
+		initErr = fmt.Errorf("lean: runtime initialization failed: %w", err)
+		return initErr
+	}
+	initErr = nil
 	initialized = true
+	return nil
+}
 
+func initialize(mods []Module, inits []func(uint8) Object) error {
 	initRuntime()
 	if err := ioResult(initInit(1)); err != nil {
 		return fmt.Errorf("lean: initialize Init: %w", err)
@@ -198,12 +225,8 @@ func Initialize(mods ...Module) error {
 	if err := checkVersion(v); err != nil {
 		return err
 	}
-	for _, m := range mods {
-		var init func(uint8) Object
-		if err := m.Library.Func(&init, "initialize_"+m.Name); err != nil {
-			return err
-		}
-		if err := ioResult(init(1)); err != nil {
+	for i, m := range mods {
+		if err := ioResult(inits[i](1)); err != nil {
 			return fmt.Errorf("lean: initialize %s: %w", m.Name, err)
 		}
 	}
@@ -218,6 +241,9 @@ func Initialize(mods ...Module) error {
 func Version() (string, error) {
 	mu.Lock()
 	defer mu.Unlock()
+	if initErr != nil {
+		return "", initErr
+	}
 	if !initialized {
 		return "", errors.New("lean: Version before Initialize")
 	}

@@ -469,3 +469,34 @@ func TestPlatformTarget(t *testing.T) {
 		t.Fatalf("SystemPlatformTarget = %q, want %q", got, want)
 	}
 }
+
+func TestInitializationFailure(t *testing.T) {
+	if path := os.Getenv("GOLEAN_TEST_PROBE_LIBRARY"); path != "" {
+		l, err := lean.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []lean.Module{{}, {Library: new(lean.Library), Name: "Probe"}, {Library: l, Name: "Absent"}} {
+			if err := lean.Initialize(m); err == nil || errors.Is(err, lean.ErrInitialized) {
+				t.Fatalf("invalid module: %v", err)
+			}
+		}
+		err = lean.Initialize(lean.Module{Library: l, Name: "Probe"})
+		if err == nil || !strings.Contains(err.Error(), "deliberate probe initialization failure") {
+			t.Fatalf("Initialize = %v", err)
+		}
+		if next := lean.Initialize(); !errors.Is(next, err) {
+			t.Fatalf("retry = %v", next)
+		}
+		if v, next := lean.Version(); v != "" || !errors.Is(next, err) {
+			t.Fatalf("Version = %q, %v", v, next)
+		}
+		return
+	}
+	need(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInitializationFailure$")
+	cmd.Env = append(os.Environ(), "GOLEAN_TEST_PROBE_LIBRARY="+filepath.Join(buildDir, "libprobe"+libSuffix()), "GOLEAN_TEST_FAIL_PROBE_INIT=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

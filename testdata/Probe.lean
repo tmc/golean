@@ -1,6 +1,10 @@
 import Lean
 open Lean Elab
 
+initialize
+  if (← IO.getEnv "GOLEAN_TEST_FAIL_PROBE_INIT") == some "1" then
+    throw (IO.userError "deliberate probe initialization failure")
+
 @[export probe_add] def add (a b : UInt64) : UInt64 := a + b
 
 @[export probe_mul_add] def mulAdd (a b c : UInt64) : UInt64 := a * b + c
