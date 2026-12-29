@@ -38,20 +38,18 @@ func TestDefaultSuiteValidateAndHonestCoverage(t *testing.T) {
 		t.Fatalf("got negativeControlActive=%d, want 6", cov.NegativeControlActive)
 	}
 
-	// Verify pinned read-only source revisions are all present.
-	wantPins := map[string]string{
-		"github.com/tmc/golean":   "293e52a",
-		"github.com/tmc/ct":       "d9693e3f",
-		"github.com/tmc/pbe":      "17dd2e81",
-		"github.com/tmc/fuzztape": "409c1cbb",
+	if len(suite.Sources) != 1 || suite.Sources[0].Repo != "github.com/tmc/golean" {
+		t.Fatalf("unexpected fixture sources: %v", suite.Sources)
 	}
-	for _, pin := range suite.Sources {
-		if wantRev, ok := wantPins[pin.Repo]; ok && pin.Revision == wantRev {
-			delete(wantPins, pin.Repo)
+	const prefix = "golean@cddedb0d7445082b89fdfbef1015237da0b2e6f1:exp/proofbench/suite.go#"
+	pin := suite.Sources[0]
+	if "golean@"+pin.Revision+":"+pin.Path+"#" != prefix {
+		t.Fatalf("wrong fixture pin: %+v", pin)
+	}
+	for _, ob := range suite.ActiveObligations() {
+		if ob.SourceRef != prefix+ob.ID {
+			t.Errorf("%s: unexpected source %q", ob.ID, ob.SourceRef)
 		}
-	}
-	if len(wantPins) != 0 {
-		t.Fatalf("missing expected source pins: %v", wantPins)
 	}
 
 	// Verify train and heldout subfamilies are disjoint (specifically width-2 vs width-3 cancellation).

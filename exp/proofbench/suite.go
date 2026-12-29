@@ -19,7 +19,7 @@ const (
 	Schema = "golean.proofbench/v1"
 
 	// SuiteVersion identifies the benchmark obligation set revision.
-	SuiteVersion = "v1.0.0"
+	SuiteVersion = "v1.0.1"
 
 	// TargetObligations is the fixed 100-obligation roadmap denominator.
 	TargetObligations = 100
@@ -76,34 +76,19 @@ type SourcePin struct {
 	Note     string `json:"note,omitempty"`
 }
 
-// DefaultSources returns the pinned read-only fixture sources for DefaultSuite.
+// The v0.2.0 suite contains the exact statements, scripts and controls.
+// Some original experiments used local files absent from the upstream commits.
+const fixtureRevision = "cddedb0d7445082b89fdfbef1015237da0b2e6f1"
+const fixturePath = "exp/proofbench/suite.go"
+
+// DefaultSources returns the committed snapshot used by [DefaultSuite].
 func DefaultSources() []SourcePin {
-	return []SourcePin{
-		{
-			Repo:     "github.com/tmc/golean",
-			Revision: "293e52a",
-			Path:     "exp/{proofstate,search,prooftrace,challenge,synthesis}",
-			Note:     "GoLean core proofstate, search, challenge, and kernel checker primitives",
-		},
-		{
-			Repo:     "github.com/tmc/ct",
-			Revision: "d9693e3f",
-			Path:     "exp/lemmas/{Base,Found}.lean; exp/predictive/Predictive.lean",
-			Note:     "Width-2/width-3 cancellation laws and predictive equivalence fixtures",
-		},
-		{
-			Repo:     "github.com/tmc/pbe",
-			Revision: "17dd2e81",
-			Path:     "exp/equality/cmd/binary/testdata/binary.json; examples/proofworkflow/workflow.go",
-			Note:     "Binary diagram equality replay and guarded bitvec midpoint/alignUp workflows",
-		},
-		{
-			Repo:     "github.com/tmc/fuzztape",
-			Revision: "409c1cbb",
-			Path:     "tape; machine; corpus",
-			Note:     "Stateful shrinking and replay-token regression corpus harness",
-		},
-	}
+	return []SourcePin{{
+		Repo:     "github.com/tmc/golean",
+		Revision: fixtureRevision,
+		Path:     fixturePath,
+		Note:     "GoLean fixtures including adaptations of tmc/ct cancellation and predictive examples and tmc/pbe midpoint and binary examples. Fragments identify obligation IDs.",
+	}}
 }
 
 // Obligation describes one slot in a versioned proofbench suite.
@@ -399,6 +384,12 @@ func DefaultSuite() Suite {
 		"pending multi-repo regression and mutation negative controls",
 	)...)
 
+	for i := range obs {
+		if obs[i].Status == StatusActive {
+			obs[i].SourceRef = "golean@" + fixtureRevision + ":" + fixturePath + "#" + obs[i].ID
+		}
+	}
+
 	return Suite{
 		Schema:       Schema,
 		Version:      SuiteVersion,
@@ -494,7 +485,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width2",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found0",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w2Prefix + "mono (H := H) (@comp) (comp f g) → mono (H := H) (@comp) f",
@@ -507,7 +497,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width2",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found1",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w2Prefix + "mono (H := H) (@comp) f → mono (H := H) (@comp) g → mono (H := H) (@comp) (comp f g)",
@@ -520,7 +509,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width2",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found2",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w2Prefix + "epi (H := H) (@comp) (comp f g) → epi (H := H) (@comp) g",
@@ -533,7 +521,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width2",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found3",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w2Prefix + "epi (H := H) (@comp) f → epi (H := H) (@comp) g → epi (H := H) (@comp) (comp f g)",
@@ -546,7 +533,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width3",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found4",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w3Prefix + "mono (H := H) (@comp) (comp (comp f g) h) → mono (H := H) (@comp) f",
@@ -559,7 +545,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width3",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found5",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w3Prefix + "mono (H := H) (@comp) f → mono (H := H) (@comp) (comp g h) → mono (H := H) (@comp) (comp f g)",
@@ -572,7 +557,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width3",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found6",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w3Prefix + "mono (H := H) (@comp) (comp (comp f g) h) → mono (H := H) (@comp) (comp f g)",
@@ -585,7 +569,6 @@ func activeCancellationObligations() []Obligation {
 			Subfamily:        "cancellation_width3",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/lemmas/Found.lean#found7",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        w3Prefix + "mono (H := H) (@comp) f → mono (H := H) (@comp) g → mono (H := H) (@comp) h → mono (H := H) (@comp) (comp (comp f g) h)",
@@ -618,7 +601,6 @@ func activeProjectLemmaObligations() []Obligation {
 			Subfamily:        "predictive_equivalence",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/predictive/Predictive.lean#one_step_insufficient",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        "(∀ a, fork.weight 0 a = fork.weight 1 a) ∧ fork.mass 0 [false, false] ≠ fork.mass 1 [false, false]",
@@ -631,7 +613,6 @@ func activeProjectLemmaObligations() []Obligation {
 			Subfamily:        "predictive_equivalence",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/predictive/Predictive.lean#zero_weight",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        "hidden.same 0 1 ∧ hidden.weight 0 true = 0 ∧ ¬ hidden.same (hidden.next 0 true) (hidden.next 1 true)",
@@ -644,7 +625,6 @@ func activeProjectLemmaObligations() []Obligation {
 			Subfamily:        "predictive_quotient",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "ct@d9693e3f:exp/predictive/Predictive.lean#predictive_stable",
 			Module:           "BenchBase",
 			Header:           header,
 			Statement:        "∀ {S A : Type} (M : Machine S A), M.stable M.predictive",
@@ -668,7 +648,6 @@ func activeProgramCorrectnessObligations() []Obligation {
 			Subfamily:        "nat_bool_structural",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "golean@293e52a:exp/proofstate/proofstate_test.go#nat_add_comm_zero",
 			Module:           "BenchBase",
 			Statement:        "∀ (a b : Nat), a + b = b + a ∧ a + 0 = a",
 			CandidateTactics: []string{"rfl", "intro a b; exact ⟨Nat.add_comm a b, Nat.add_zero a⟩", "intro a b; omega"},
@@ -680,7 +659,6 @@ func activeProgramCorrectnessObligations() []Obligation {
 			Subfamily:        "nat_bool_structural",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "golean@293e52a:exp/proofbench/suite.go#bool_demorgan",
 			Module:           "BenchBase",
 			Statement:        "∀ (a b : Bool), (!(a && b)) = ((!a) || (!b))",
 			CandidateTactics: []string{"rfl", "intro a b; cases a <;> cases b <;> rfl"},
@@ -693,7 +671,6 @@ func activeProgramCorrectnessObligations() []Obligation {
 			Subfamily:        "bitvec_guarded",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "pbe@17dd2e81:examples/proofworkflow/workflow.go#midpoint_guarded",
 			Module:           "BenchBase",
 			Statement:        "∀ (a b : BitVec 32), a.toNat + b.toNat < 2 ^ 32 → ((a + b) / 2#32).toNat = (a.toNat + b.toNat) / 2",
 			CandidateTactics: []string{"rfl", "omega", proofBV32Midpoint},
@@ -730,7 +707,6 @@ func activeSynthesisObligations() []Obligation {
 			Subfamily:        "equality_replay",
 			Split:            SplitTrain,
 			Status:           StatusActive,
-			SourceRef:        "pbe@17dd2e81:exp/equality/cmd/binary/testdata/binary.json#replay_calc",
 			Module:           "BenchBase",
 			Statement:        binSig + "first (decode (support x)) = root x",
 			CandidateTactics: []string{"rfl", "simp", proofCalcFwd},
@@ -742,7 +718,6 @@ func activeSynthesisObligations() []Obligation {
 			Subfamily:        "equality_compose",
 			Split:            SplitHeldout,
 			Status:           StatusActive,
-			SourceRef:        "pbe@17dd2e81:exp/equality/cmd/binary/testdata/binary.json#replay_symm_calc",
 			Module:           "BenchBase",
 			Statement:        binSig + "root x = first (decode (support x))",
 			CandidateTactics: []string{"rfl", "simp", proofCalcSymm},
@@ -759,7 +734,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "premise_deletion",
 			Split:                  SplitTrain,
 			Status:                 StatusActive,
-			SourceRef:              "ct@d9693e3f:exp/lemmas/Found.lean#premise_deletion_left_cancel",
 			Module:                 "BenchBase",
 			Statement:              "∀ {A B C : Type} (f : B → C) (g : A → B), Function.Injective (f ∘ g) → Function.Injective f",
 			CandidateTactics:       []string{"rfl", "intro A B C f g h; exact h", "simp"},
@@ -772,7 +746,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "sorry_injection",
 			Split:                  SplitTrain,
 			Status:                 StatusActive,
-			SourceRef:              "golean@293e52a:exp/proofstate/verify.go#sorry_rejection",
 			Module:                 "BenchBase",
 			Statement:              "False",
 			CandidateTactics:       []string{"rfl", "sorry"},
@@ -785,7 +758,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "axiom_policy",
 			Split:                  SplitTrain,
 			Status:                 StatusActive,
-			SourceRef:              "golean@293e52a:exp/internal/axioms/axioms.go#policy_rejection",
 			Module:                 "BenchBase",
 			Statement:              "∀ (a b : Nat), a + b = b + a",
 			CandidateTactics:       []string{"exact BenchBase.tainted_ax"},
@@ -799,7 +771,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "mutated_explanation",
 			Split:                  SplitHeldout,
 			Status:                 StatusActive,
-			SourceRef:              "pbe@17dd2e81:exp/equality/cmd/binary/testdata/binary.json#mutated_decode",
 			Module:                 "BenchBase",
 			Statement:              "∀ (x : Fin 27), BenchBase.binFirst (BenchBase.binDecodeMut (BenchBase.binSupport x.val)) = BenchBase.binRoot x.val",
 			CandidateTactics:       []string{"decide", "intro x; rfl"},
@@ -812,7 +783,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "predictive_distinguishing",
 			Split:                  SplitHeldout,
 			Status:                 StatusActive,
-			SourceRef:              "ct@d9693e3f:exp/predictive/Predictive.lean#fork_non_equivalent",
 			Module:                 "BenchBase",
 			Header:                 "open BenchBase.Predictive",
 			Statement:              "fork.same 0 1",
@@ -826,7 +796,6 @@ func activeNegativeControlObligations() []Obligation {
 			Subfamily:              "stale_build",
 			Split:                  SplitHeldout,
 			Status:                 StatusActive,
-			SourceRef:              "golean@293e52a:exp/challenge/controls.go#stale_result",
 			Module:                 "BenchBase",
 			Statement:              "∀ (n : Nat), n = n",
 			CandidateTactics:       []string{"intro n; rfl"},
