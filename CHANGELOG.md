@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased
+
+- Successful [kernel checks](docs/replay.md) record the Lean revision,
+  local build digests and module inventory. Set `replay.Project.Revision`
+  to require a pin. Ambiguous modules, missing local roots and changes
+  detected during replay now fail the check.
+- [Session errors](docs/inspection.md#recovering-from-session-errors)
+  distinguish rejected requests, stale buffer versions and closed workers.
+  Inspection workers check Lake's Lean revision at startup.
+- Native initialization resolves module entry points before starting Lean.
+  A failed startup preserves its cause for later Initialize and Version calls.
+- Proof replay returns errors from the fresh Lean process. Proofbench
+  v1.0.1 corrects fixture references without changing the obligations.
+- Fuzztape challenge artifacts now use `golean.fuzztape/v1`. Earlier
+  artifacts shared a schema identifier with incompatible proof traces.
+- The [experimental MCP server](exp/README.md#experimental-mcp-server)
+  interrupts blocked protocol pipes on cancellation and reports shutdown
+  errors.
+
 ## v0.2.0
 
 GoLean adds native binding types and experimental tools for checking Lean
