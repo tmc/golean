@@ -1,5 +1,12 @@
 # Release notes
 
+## v0.2.0-rc.2
+
+On 64-bit platforms, calls taking one to five `UInt64` arguments and
+returning `UInt64` now reuse argument storage and bypass reflection.
+Other signatures continue to use the generic binding path.
+
+
 ## v0.2.0-rc.1
 
 GoLean adds native binding types and experimental tools for checking Lean
