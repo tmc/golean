@@ -43,27 +43,42 @@ var (
 	cbSetupErr  error
 )
 
-func buildCallbackSharedLib(t *testing.T) string {
-	t.Helper()
+var buildCallbackLibOnce = sync.OnceValues(func() (string, error) {
 	if _, err := exec.LookPath("lean"); err != nil {
-		t.Skip("lean toolchain not on PATH")
+		return "", errSkip
 	}
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "leancallback")
+	if err != nil {
+		return "", err
+	}
+	cbBuildDir = dir
 	c := filepath.Join(dir, "Callback.c")
 	lib := filepath.Join(dir, "libcallback"+libSuffix())
 	compile := exec.Command("lean", "-c", c, "Callback.lean")
 	compile.Dir = "testdata"
 	if out, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("lean -c Callback.lean: %v\n%s", err, out)
+		return "", errors.New("lean -c Callback.lean: " + err.Error() + "\n" + string(out))
 	}
 	libdir, err := leanOutput("--print-libdir")
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	cmd := exec.Command("leanc", "-DLEAN_EXPORTING", "-fPIC", "-shared", "-o", lib, c,
 		"-L"+libdir, "-lleanshared", "-Wl,-rpath,"+libdir)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("leanc Callback.c: %v\n%s", err, out)
+		return "", errors.New("leanc Callback.c: " + err.Error() + "\n" + string(out))
+	}
+	return lib, nil
+})
+
+func buildCallbackSharedLib(t *testing.T) string {
+	t.Helper()
+	lib, err := buildCallbackLibOnce()
+	if errors.Is(err, errSkip) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	return lib
 }

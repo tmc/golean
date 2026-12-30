@@ -36,13 +36,20 @@ var (
 	check      func(lean.Object) lean.Object
 )
 
-// buildDir holds the probe library setup builds; TestMain removes it.
-var buildDir string
+// buildDir and cbBuildDir hold the probe and callback libraries built once per
+// test binary; TestMain removes them.
+var (
+	buildDir   string
+	cbBuildDir string
+)
 
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if buildDir != "" {
 		os.RemoveAll(buildDir)
+	}
+	if cbBuildDir != "" {
+		os.RemoveAll(cbBuildDir)
 	}
 	os.Exit(code)
 }

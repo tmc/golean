@@ -15,10 +15,11 @@ import (
 
 func TestIntegrationConsumerShort(t *testing.T) {
 	consumerDir := filepath.Join("testdata", "consumer")
+	// go test already builds all packages; running vet once followed by
+	// go test -vet=off avoids duplicate compile and vet passes.
 	for _, args := range [][]string{
-		{"build", "./..."},
 		{"vet", "./..."},
-		{"test", "-short", "-count=1", "./..."},
+		{"test", "-vet=off", "-short", "-count=1", "./..."},
 	} {
 		cmd := exec.CommandContext(t.Context(), "go", args...)
 		cmd.Dir = consumerDir
@@ -73,18 +74,17 @@ func TestIntegrationExamplesBuildAndVet(t *testing.T) {
 		"./examples/repair",
 		"./examples/callbacks",
 	}
-	for _, pkg := range examples {
-		binPath := filepath.Join(outDir, filepath.Base(pkg))
-		buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, pkg)
-		buildCmd.Env = append(os.Environ(), "GOWORK=off")
-		if out, err := buildCmd.CombinedOutput(); err != nil {
-			t.Fatalf("go build %s failed: %v\n%s", pkg, err, out)
-		}
-		vetCmd := exec.CommandContext(t.Context(), "go", "vet", pkg)
-		vetCmd.Env = append(os.Environ(), "GOWORK=off")
-		if out, err := vetCmd.CombinedOutput(); err != nil {
-			t.Fatalf("go vet %s failed: %v\n%s", pkg, err, out)
-		}
+	buildArgs := append([]string{"build", "-o", outDir + string(filepath.Separator)}, examples...)
+	buildCmd := exec.CommandContext(t.Context(), "go", buildArgs...)
+	buildCmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build examples failed: %v\n%s", err, out)
+	}
+	vetArgs := append([]string{"vet"}, examples...)
+	vetCmd := exec.CommandContext(t.Context(), "go", vetArgs...)
+	vetCmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := vetCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go vet examples failed: %v\n%s", err, out)
 	}
 }
 

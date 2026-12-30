@@ -240,12 +240,14 @@ func qualifyOneRelease(ctx context.Context, rel string, wantNative bool, repoRoo
 	}
 	res.SubprocessPassed = true
 
+	envCheck, evalCheck := runEnvAndEvalDifferentialChecks(ctx, tc, projDir)
+	compCheck, compRec := runCompilerDifferentialCheck(ctx, tc, projDir)
 	res.DifferentialChecks = append(res.DifferentialChecks,
-		runEnvDifferentialCheck(ctx, tc, projDir),
-		runCompilerDifferentialCheck(ctx, tc, projDir),
-		runBindDifferentialCheck(ctx, tc, projDir),
+		envCheck,
+		compCheck,
+		runBindDifferentialCheck(ctx, tc, projDir, compRec),
 		runReplayDifferentialCheck(ctx, tc, projDir),
-		runLeanEvalOracleCheck(ctx, tc, projDir),
+		evalCheck,
 	)
 
 	if wantNative {
@@ -268,15 +270,25 @@ func writeQualifyProject(dir, rel string) error {
 	return nil
 }
 
-func runEnvDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) differentialCheck {
+func runEnvAndEvalDifferentialChecks(ctx context.Context, tc toolchain.Toolchain, projDir string) (envCheck differentialCheck, evalCheck differentialCheck) {
 	start := time.Now()
-	c := differentialCheck{Name: "environment_oracle"}
-	defer func() { c.DurationMs = time.Since(start).Milliseconds() }()
+	envCheck = differentialCheck{Name: "environment_oracle"}
+	evalCheck = differentialCheck{Name: "lean_eval_oracle"}
+	defer func() {
+		elapsed := time.Since(start).Milliseconds()
+		if envCheck.DurationMs == 0 {
+			envCheck.DurationMs = elapsed
+		}
+		if evalCheck.DurationMs == 0 {
+			evalCheck.DurationMs = elapsed
+		}
+	}()
 
 	rows, err := environment.InspectWithToolchain(ctx, tc, projDir, "Qualify")
 	if err != nil {
-		c.Detail = err.Error()
-		return c
+		envCheck.Detail = err.Error()
+		evalCheck = runLeanEvalOracleCheck(ctx, tc, projDir)
+		return envCheck, evalCheck
 	}
 
 	byName := make(map[string]environment.Inspection, len(rows))
@@ -287,20 +299,25 @@ func runEnvDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDi
 	for _, name := range wantNames {
 		r, ok := byName[name]
 		if !ok {
-			c.Detail = fmt.Sprintf("missing declaration %s", name)
-			return c
+			envCheck.Detail = fmt.Sprintf("missing declaration %s", name)
+			evalCheck = runLeanEvalOracleCheck(ctx, tc, projDir)
+			return envCheck, evalCheck
 		}
 		if r.CanonicalTypeHash == "" || r.ExactTypeHash == "" {
-			c.Detail = fmt.Sprintf("%s missing statement hash", name)
-			return c
+			envCheck.Detail = fmt.Sprintf("%s missing statement hash", name)
+			evalCheck = runLeanEvalOracleCheck(ctx, tc, projDir)
+			return envCheck, evalCheck
 		}
 		if (name == "Qualify.add_comm_nat" || name == "Qualify.add_zero_nat") && len(r.Axioms) != 0 {
-			c.Detail = fmt.Sprintf("%s unexpectedly uses axioms %v", name, r.Axioms)
-			return c
+			envCheck.Detail = fmt.Sprintf("%s unexpectedly uses axioms %v", name, r.Axioms)
+			evalCheck = runLeanEvalOracleCheck(ctx, tc, projDir)
+			return envCheck, evalCheck
 		}
 	}
 
-	// Cross-check directly against Lean's own environment API.
+	// Cross-check environment declarations and evaluate functions/axioms in a
+	// single Lean process to avoid a redundant cold Lean startup per release.
+	oracleStart := time.Now()
 	oracleSrc := `import Qualify
 import Lean
 open Lean Meta in
@@ -313,15 +330,24 @@ open Lean Meta in
       | .defnInfo _ => "def"
       | _ => "other"
     IO.println s!"ORACLE:{n}:{kind}"
+#eval Qualify.add 19 23
+#eval Qualify.greet "Go"
+#print axioms Qualify.add_comm_nat
 `
 	cmd := lake.Command(ctx, tc, projDir, "env", "lean", "--stdin")
 	cmd.Stdin = strings.NewReader(oracleSrc)
 	out, err := cmd.CombinedOutput()
+	oracleElapsed := time.Since(oracleStart).Milliseconds()
+	evalCheck.DurationMs = oracleElapsed
 	if err != nil {
-		c.Detail = fmt.Sprintf("lean oracle: %v: %s", err, strings.TrimSpace(string(out)))
-		return c
+		msg := fmt.Sprintf("lean oracle: %v: %s", err, strings.TrimSpace(string(out)))
+		envCheck.Detail = msg
+		evalCheck.Detail = msg
+		return envCheck, evalCheck
 	}
 	text := string(out)
+
+	envOK := true
 	for _, want := range []string{
 		"ORACLE:Qualify.add:def",
 		"ORACLE:Qualify.greet:def",
@@ -329,34 +355,46 @@ open Lean Meta in
 		"ORACLE:Qualify.add_zero_nat:theorem",
 	} {
 		if !strings.Contains(text, want) {
-			c.Detail = fmt.Sprintf("lean oracle missing %q in:\n%s", want, text)
-			return c
+			envCheck.Detail = fmt.Sprintf("lean oracle missing %q in:\n%s", want, text)
+			envOK = false
+			break
 		}
 	}
-	if byName["Qualify.add_comm_nat"].Kind != "theorem" || byName["Qualify.add"].Kind != "def" {
-		c.Detail = fmt.Sprintf("kind mismatch: add=%s add_comm_nat=%s", byName["Qualify.add"].Kind, byName["Qualify.add_comm_nat"].Kind)
-		return c
+	if envOK && (byName["Qualify.add_comm_nat"].Kind != "theorem" || byName["Qualify.add"].Kind != "def") {
+		envCheck.Detail = fmt.Sprintf("kind mismatch: add=%s add_comm_nat=%s", byName["Qualify.add"].Kind, byName["Qualify.add_comm_nat"].Kind)
+		envOK = false
+	}
+	if envOK {
+		envCheck.Passed = true
+		envCheck.Detail = fmt.Sprintf("verified %d declarations against Lean kernel oracle", len(rows))
 	}
 
-	c.Passed = true
-	c.Detail = fmt.Sprintf("verified %d declarations against Lean kernel oracle", len(rows))
-	return c
+	if !strings.Contains(text, "42") || !strings.Contains(text, `"hello, Go"`) {
+		evalCheck.Detail = fmt.Sprintf("unexpected eval output:\n%s", text)
+	} else if !strings.Contains(text, "does not depend on any axioms") {
+		evalCheck.Detail = fmt.Sprintf("unexpected axiom output:\n%s", text)
+	} else {
+		evalCheck.Passed = true
+		evalCheck.Detail = "Lean evaluator and #print axioms matched"
+	}
+	return envCheck, evalCheck
 }
 
-func runCompilerDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) differentialCheck {
+func runCompilerDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) (c differentialCheck, rec *compiler.Record) {
 	start := time.Now()
-	c := differentialCheck{Name: "compiler_oracle"}
+	c = differentialCheck{Name: "compiler_oracle"}
 	defer func() { c.DurationMs = time.Since(start).Milliseconds() }()
 
-	rec, err := compiler.Inspect(ctx, tc, projDir, "Qualify")
+	var err error
+	rec, err = compiler.Inspect(ctx, tc, projDir, "Qualify")
 	if err != nil {
 		c.Detail = fmt.Sprintf("compiler.Inspect: %v", err)
-		return c
+		return c, nil
 	}
 	desc, err := rec.Decode()
 	if err != nil {
 		c.Detail = fmt.Sprintf("record.Decode: %v", err)
-		return c
+		return c, rec
 	}
 	var exportNames []string
 	for _, e := range desc.Exports {
@@ -365,7 +403,7 @@ func runCompilerDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, p
 	slices.Sort(exportNames)
 	if !slices.Contains(exportNames, "qualify_add") || !slices.Contains(exportNames, "qualify_greet") {
 		c.Detail = fmt.Sprintf("missing expected exports in %v", exportNames)
-		return c
+		return c, rec
 	}
 	for _, ax := range desc.Axioms {
 		for _, a := range ax.Axioms {
@@ -373,19 +411,19 @@ func runCompilerDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, p
 			case "propext", "Classical.choice", "Quot.sound":
 			default:
 				c.Detail = fmt.Sprintf("export %s reported non-core axiom %q", ax.Decl, a)
-				return c
+				return c, rec
 			}
 		}
 	}
 
 	c.Passed = true
 	c.Detail = fmt.Sprintf("decoded %d exports against compiler driver", len(desc.Exports))
-	return c
+	return c, rec
 }
 
-func runBindDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) differentialCheck {
+func runBindDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string, rec *compiler.Record) (c differentialCheck) {
 	start := time.Now()
-	c := differentialCheck{Name: "bind_codegen"}
+	c = differentialCheck{Name: "bind_codegen"}
 	defer func() { c.DurationMs = time.Since(start).Milliseconds() }()
 
 	if tc.Profile.Release != liblean.HeaderRelease {
@@ -394,10 +432,13 @@ func runBindDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projD
 		return c
 	}
 
-	rec, err := compiler.Inspect(ctx, tc, projDir, "Qualify")
-	if err != nil {
-		c.Detail = fmt.Sprintf("compiler.Inspect: %v", err)
-		return c
+	if rec == nil {
+		var err error
+		rec, err = compiler.Inspect(ctx, tc, projDir, "Qualify")
+		if err != nil {
+			c.Detail = fmt.Sprintf("compiler.Inspect: %v", err)
+			return c
+		}
 	}
 	src, err := bind.Generate("qualify", rec)
 	if err != nil {
@@ -420,9 +461,9 @@ func runBindDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projD
 	return c
 }
 
-func runReplayDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) differentialCheck {
+func runReplayDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) (c differentialCheck) {
 	start := time.Now()
-	c := differentialCheck{Name: "replay_leanchecker"}
+	c = differentialCheck{Name: "replay_leanchecker"}
 	defer func() { c.DurationMs = time.Since(start).Milliseconds() }()
 
 	p := replay.Project{
@@ -445,9 +486,9 @@ func runReplayDifferentialCheck(ctx context.Context, tc toolchain.Toolchain, pro
 	return c
 }
 
-func runLeanEvalOracleCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) differentialCheck {
+func runLeanEvalOracleCheck(ctx context.Context, tc toolchain.Toolchain, projDir string) (c differentialCheck) {
 	start := time.Now()
-	c := differentialCheck{Name: "lean_eval_oracle"}
+	c = differentialCheck{Name: "lean_eval_oracle"}
 	defer func() { c.DurationMs = time.Since(start).Milliseconds() }()
 
 	src := `import Qualify
