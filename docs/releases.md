@@ -146,8 +146,9 @@ products out of the source archive.
 
 Run the [Lean matrix](../.github/workflows/axioms.yml) on each supported
 release. Require the named tests to pass, including the selected
-`TestCrossVersionMatrix` subtest. The 4.37.1 job also runs external kernel
-replay and the live proof tools. Use the native checks above on each target
+`TestCrossVersionMatrix` subtest. The 4.37.1 job also requires external kernel
+replay, proof sessions and repair, native bindings, callbacks and both live
+checks in the standalone Go consumer. Use the native checks above on each target
 platform. Report cross-builds separately from native runs.
 
 Check the source archive from a fresh directory outside the workspace.
@@ -176,7 +177,10 @@ checks when available and exercises batch mutation detection without
 starting Lean workers for each case.
 
 Set `GOLEAN_TEST_RELEASE` to enable live project tests for one installed
-release. For example, run `GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test ./exp/proofstate -run TestLiveSession`.
+release. Run the proof and external consumer checks together with
+`GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test ./proof . -run 'TestLiveProof|TestIntegrationConsumerLive'`.
+The consumer builds a temporary Lean project and a native library. The
+default suite runs its short tests only.
 The CI matrix runs the cross-version replay once per release. The MCP,
 search, proof trace and proof benchmark fixtures use v4.37.1. Run the
 [optional Fuzztape suite](../exp/fuzztape) from its own module.

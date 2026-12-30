@@ -11,25 +11,23 @@ check proofs, try tactics and call compiled Lean functions without cgo.
 
 **Use trusted projects, packages and toolchains.** Lake builds, elaborators
 and tactics can run code with your permissions. You decide which statements
-and axioms to accept. Public v1-track packages are documented in
-[stability](docs/stability.md); `exp/` packages remain experimental.
+and axioms to accept. See [API stability](docs/stability.md) before upgrading.
+Packages under `exp/` are experimental.
 
 ## Install
 
 Use Go 1.25 or later and [elan](https://github.com/leanprover/elan).
-For a private checkout, first configure Git access to the repository and run
-`export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/tmc/golean"`.
 
 Install the CLI and put your Go binary directory on PATH.
 
 ```sh
-go install github.com/tmc/golean/cmd/golean@v0.2.0
+go install github.com/tmc/golean/cmd/golean@v0.3.0
 gobin=$(go env GOBIN)
 export PATH="${gobin:-$(go env GOPATH)/bin}:$PATH"
 ```
 
 To use the library in an existing Go module, run
-`go get github.com/tmc/golean@v0.2.0`. The root package is named `lean`.
+`go get github.com/tmc/golean@v0.3.0`. The root package is named `lean`.
 
 ## Inspect and verify
 
@@ -121,7 +119,7 @@ golean bind examples/hello Hello main | cmp - examples/hello/hello_gen.go
 
 For arbitrary-precision `Nat`/`Int`, signed integers, floats, composable
 containers, nested structures, inductive types, `IO`, `Except`,
-`OpenVerified`, and panic/cancellation-safe `OpenIsolated`, run
+`OpenVerified`, and subprocess calls with `OpenIsolated`, run
 `CGO_ENABLED=0 go run ./examples/native`. For calling Lean closures and
 passing Go callbacks to Lean (including `IO`, `Except`, and `Task.spawn`),
 run `CGO_ENABLED=0 go run ./examples/callbacks`.
@@ -138,7 +136,8 @@ is required. See [native calls](docs/native.md),
 
 | Use | Tested Lean versions | Platforms |
 |---|---|---|
-| Subprocess CI (`environment`, `compiler`, `replay`, `proof`) | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64; cross-builds verified for Linux amd64/arm64 |
+| Subprocess checks (`environment`, `compiler`, `replay`) | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64; cross-builds verified for Linux amd64/arm64 |
+| Interactive proof sessions and repair | 4.37.1 | macOS arm64 |
 | Native bindings (`lean`, `bind`, callbacks, `OpenIsolated`) | 4.37.1 | macOS arm64; Linux arm64 previously focused-checked |
 
 `liblean/target_linux_amd64.go` adds Linux amd64 target metadata and

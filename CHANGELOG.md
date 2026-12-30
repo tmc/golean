@@ -1,6 +1,26 @@
 # Release notes
 
-## Unreleased
+## v0.3.0 (unreleased)
+
+- [expr](docs/expressions.md) represents Lean expressions in Go. Traverse
+  binders, substitute terms and convert inspection results to expression trees.
+- [proof](proof) elaborates terms, branches from saved goals and checks
+  proofs in a persistent Lean process. See [verification](examples/verify)
+  and [proof repair](examples/repair).
+- Generated bindings support more numeric types, nested data and Lean IO.
+  Regenerate bindings to use `OpenVerified` and cancellable subprocess
+  calls with `OpenIsolated`. See [native calls](docs/native.md).
+- Go programs can call Lean closures and pass [Go callbacks](docs/callbacks.md)
+  to Lean. Direct calls still run in the caller's process.
+- `replay.Project.CheckAllowed` checks proofs against an explicit axiom policy.
+  `golean qualify` reports subprocess and native checks separately.
+- Linux amd64 builds include platform metadata. Native execution with
+  Lean 4.37.1 on Linux amd64 remains unqualified.
+- The experimental [leanperf](exp/README.md#find-hidden-costs) command
+  reports updates that copy and reference counts that tasks contend for
+  in built Lean modules.
+
+## v0.2.1
 
 - Successful [kernel checks](docs/replay.md) record the Lean revision,
   local build digests and module inventory. Set `replay.Project.Revision`
@@ -18,10 +38,6 @@
 - The [experimental MCP server](exp/README.md#experimental-mcp-server)
   interrupts blocked protocol pipes on cancellation and reports shutdown
   errors.
-- The experimental [leanperf](exp/README.md#find-hidden-costs) command
-  reports updates that copy and reference counts that tasks contend for
-  in built Lean modules.
-
 ## v0.2.0
 
 GoLean adds native binding types and experimental tools for checking Lean
