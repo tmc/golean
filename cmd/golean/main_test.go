@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,4 +37,13 @@ func TestScript(t *testing.T) {
 	})
 	env := []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "ELAN_HOME=" + os.Getenv("ELAN_HOME")}
 	scripttest.Test(t, t.Context(), e, env, "testdata/*.txt")
+}
+
+func TestRunQualifyDispatch(t *testing.T) {
+	if err := run(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "golean qualify") {
+		t.Fatalf("usage error = %v, want golean qualify", err)
+	}
+	if err := run(t.Context(), []string{"qualify", "-releases", "nightly"}); err == nil || !strings.Contains(err.Error(), "invalid release") {
+		t.Fatalf("run(qualify) = %v, want invalid release error", err)
+	}
 }
