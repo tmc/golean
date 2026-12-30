@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.3.0 (unreleased)
+## v0.3.0
 
 - [expr](docs/expressions.md) represents Lean expressions in Go. Traverse
   binders, substitute terms and convert inspection results to expression trees.
