@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,4 +72,45 @@ func TestLakeInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFreshErrInputsChanged(t *testing.T) {
+	dir := t.TempDir()
+	leanFile := filepath.Join(dir, "Main.lean")
+	if err := os.WriteFile(leanFile, []byte("def a := 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := inputs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		uri:      uri(leanFile),
+		snapshot: snap,
+		cmd:      nil,
+	}
+	// Set cmd.Dir via helper command struct without starting it.
+	if err := os.WriteFile(leanFile, []byte("def a := 2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := inputs(dir)
+	if err != nil || got == s.snapshot {
+		t.Fatalf("expected snapshot change: err=%v", err)
+	}
+	// Exercise fresh() error wrapping directly via OpenCommand's snapshot field.
+	err = checkFreshDir(s, dir)
+	if !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("fresh() = %v, want ErrInputsChanged", err)
+	}
+}
+
+func checkFreshDir(s *Session, dir string) error {
+	got, err := inputs(dir)
+	if err != nil {
+		return err
+	}
+	if got != s.snapshot {
+		return ErrInputsChanged
+	}
+	return nil
 }

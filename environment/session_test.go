@@ -162,3 +162,83 @@ func TestSessionRecovery(t *testing.T) {
 		t.Fatalf("after protocol error: %v", err)
 	}
 }
+
+func TestSessionCloseIdempotentAndSafe(t *testing.T) {
+	s := &Session{}
+	if err := s.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if err := s.Ping(t.Context()); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("Ping after Close = %v, want ErrSessionClosed", err)
+	}
+}
+
+func TestSessionCancelPipeRace(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	s := &Session{
+		in:      struct{ io.Writer; io.Closer }{io.Discard, io.NopCloser(nil)},
+		outFile: pr,
+		out:     bufio.NewReader(pr),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		_ = pw.Close()
+	}()
+	err = s.Ping(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Ping canceled = %v, want context.DeadlineExceeded", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close after cancel: %v", err)
+	}
+}
+
+func TestLiveSessionStartupContextOnly(t *testing.T) {
+	release := os.Getenv("GOLEAN_TEST_RELEASE")
+	if release == "" || testing.Short() {
+		t.Skip("set GOLEAN_TEST_RELEASE to test live session")
+	}
+	dir := t.TempDir()
+	p := lake.Project{
+		Name:      "startup",
+		Release:   release,
+		Libraries: []string{"Startup"},
+		Files:     map[string]string{"Startup.lean": "theorem ok : True := trivial\n"},
+	}
+	if _, err := p.Materialize(dir); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := toolchain.Subprocess(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lake.Build(t.Context(), tc, dir, lake.BuildOptions{}, "Startup"); err != nil {
+		t.Fatal(err)
+	}
+	startCtx, cancelStart := context.WithTimeout(t.Context(), 2*time.Minute)
+	s, err := OpenSession(startCtx, tc, dir)
+	if err != nil {
+		cancelStart()
+		t.Fatal(err)
+	}
+	cancelStart()
+	defer s.Close()
+
+	if err := s.Ping(t.Context()); err != nil {
+		t.Fatalf("Ping after startup ctx canceled: %v", err)
+	}
+	rows, err := s.Inspect(t.Context(), "Startup", "ok")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Inspect after startup ctx canceled: (%+v, %v)", rows, err)
+	}
+}
