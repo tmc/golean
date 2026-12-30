@@ -90,7 +90,7 @@ func TestSubprocess(t *testing.T) {
 		write(filepath.Join(bin, "lean"), "#!/bin/sh\ncase $1 in\n--short-version) echo 4.34.0;;\n--githash) echo "+rev+";;\nesac\n")
 		tc, err := Subprocess(t.Context(), dir)
 		if rev == revision {
-			if err != nil || tc.Profile.Revision != rev || tc.Profile.Headers != nil {
+			if err != nil || !tc.ReviewedRevision() || tc.Profile.Revision != rev || tc.Profile.Headers != nil {
 				t.Fatalf("Subprocess = %+v, %v", tc, err)
 			}
 		} else if err == nil || !strings.Contains(err.Error(), "expected revision") {

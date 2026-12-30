@@ -1,5 +1,12 @@
 # Release notes
 
+## Unreleased
+
+- GoLean now tries installed exact Lean pins without an embedded profile
+  for subprocess work. Known revisions remain enforced. Unprofiled pins
+  trust the local installation and trigger worker compatibility checks.
+  `golean doctor` reports the distinction. Native requirements are unchanged.
+
 ## v0.3.0
 
 - [expr](docs/expressions.md) represents Lean expressions in Go. Traverse

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmc/golean/internal/leanprobe"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -34,11 +35,16 @@ func WorkerHash() [32]byte {
 	return sha256.Sum256(workerSource)
 }
 
+// Probe checks the proof worker without starting a session.
+func Probe(ctx context.Context, tc toolchain.Toolchain) error {
+	return leanprobe.Require(ctx, tc, "proof", workerSource)
+}
+
 // WorkerArgs prepares the lake command arguments to launch worker.lean (or its
 // cached native binary when useCache is true) in either elaboration or
 // kernel-only (loadExts := false) mode.
 func WorkerArgs(ctx context.Context, tc toolchain.Toolchain, tmp string, useCache, kernelOnly bool) ([]string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := Probe(ctx, tc); err != nil {
 		return nil, err
 	}
 	var args []string

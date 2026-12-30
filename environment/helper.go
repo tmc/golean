@@ -6,13 +6,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tmc/golean/internal/leanprobe"
 	"github.com/tmc/golean/toolchain"
 )
 
 // queryArgs selects an implementation before launch. A query error is
 // always final, including a failure to start the chosen executable.
 func queryArgs(ctx context.Context, tc toolchain.Toolchain, tmp string) ([]string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := leanprobe.Require(ctx, tc, "environment", source); err != nil {
 		return nil, err
 	}
 	if os.Getenv("GOLEAN_QUERY_CACHE") != "off" {

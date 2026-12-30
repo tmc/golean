@@ -210,9 +210,16 @@ func TestPrivateCache(t *testing.T) {
 	}
 }
 
+// Keep the cache tests independent of the worker compatibility probe.
+func cacheToolchain(root string) toolchain.Toolchain {
+	return toolchain.Toolchain{Root: root, Profile: toolchain.Profile{
+		Release: "v4.34.0", Revision: "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b",
+	}}
+}
+
 func TestQueryFallback(t *testing.T) {
 	dir := cacheTestDir(t)
-	tc := toolchain.Toolchain{Root: t.TempDir()}
+	tc := cacheToolchain(t.TempDir())
 	args, err := queryArgs(t.Context(), tc, t.TempDir())
 	if err != nil || len(args) != 4 || args[2] != "--run" {
 		t.Fatalf("missing compiler: %q, %v", args, err)
@@ -253,7 +260,7 @@ func TestFailedQueryIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	tc := toolchain.Toolchain{Root: root}
+	tc := cacheToolchain(root)
 	if err := os.Mkdir(filepath.Join(root, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}

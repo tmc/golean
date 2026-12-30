@@ -134,6 +134,14 @@ is required. See [native calls](docs/native.md),
 
 ## Compatibility
 
+GoLean uses the exact Lean installation pinned in the project's
+`lean-toolchain`. Go callers can open a proof session or query a module
+without selecting a version. For releases outside the embedded profiles,
+GoLean trusts the local installation and checks the requested worker
+before use. Run `golean doctor .` to see the revision and probe results.
+GoLean never installs or substitutes another release. Native calls still
+require a matching profile and runtime.
+
 | Use | Tested Lean versions | Platforms |
 |---|---|---|
 | Subprocess checks (`environment`, `compiler`, `replay`) | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64; cross-builds verified for Linux amd64/arm64 |

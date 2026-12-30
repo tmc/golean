@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/tmc/golean/compiler"
+	"github.com/tmc/golean/internal/leanprobe"
+	"github.com/tmc/golean/internal/leanquery"
+	"github.com/tmc/golean/internal/proofworker"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/liblean"
 	"github.com/tmc/golean/toolchain"
@@ -18,7 +21,7 @@ func doctor(ctx context.Context, args []string) error {
 	if len(args) > 2 || len(args) == 2 && args[1] != "native" {
 		return fmt.Errorf("%s", usage)
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	dir := "."
 	if len(args) > 0 {
@@ -53,6 +56,20 @@ func doctor(ctx context.Context, args []string) error {
 		failed = err
 	} else {
 		report["elaboration"] = "core example checked"
+	}
+	reviewed := tc.ReviewedRevision()
+	report["reviewed_revision"] = reviewed
+	if !reviewed {
+		record := func(name string, err error) {
+			if err != nil {
+				report[name] = err.Error()
+				failed = err
+				return
+			}
+			report[name] = "elaborated"
+		}
+		record("environment_worker", leanprobe.Require(ctx, tc, "environment", []byte(leanquery.Prelude+leanquery.Query)))
+		record("proof_worker", proofworker.Probe(ctx, tc))
 	}
 	path := tc.RuntimePath()
 	report["runtime"] = path

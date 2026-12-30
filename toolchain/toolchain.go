@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -125,6 +126,9 @@ func installation(ctx context.Context, label string) (Toolchain, error) {
 		dest       *string
 	}{{"lean", "--short-version", &p.Release}, {"lean", "--githash", &p.Revision}, {"lake", "--version", &p.Lake}} {
 		out, err := t.Command(ctx, q.tool, q.flag).Output()
+		if os.IsNotExist(err) {
+			return Toolchain{}, fmt.Errorf("%s %s: %w (run elan toolchain install leanprover/lean4:%s)", label, q.tool, err, label)
+		}
 		if err != nil {
 			return Toolchain{}, fmt.Errorf("%s %s: %w", label, q.tool, err)
 		}
@@ -138,14 +142,20 @@ func installation(ctx context.Context, label string) (Toolchain, error) {
 	return t, nil
 }
 
+// ErrNoProfile indicates that no native profile exists for this release and platform.
+var ErrNoProfile = errors.New("unsupported Lean release")
+
 // Open checks an exact release against the reviewed, embedded profile.
 func Open(ctx context.Context, label string) (Toolchain, error) {
 	if !exact.MatchString(label) {
 		return Toolchain{}, fmt.Errorf("invalid release %q", label)
 	}
 	b, err := profiles.ReadFile(profilePath(label, runtime.GOOS, runtime.GOARCH))
+	if os.IsNotExist(err) {
+		return Toolchain{}, fmt.Errorf("%w %s", ErrNoProfile, label)
+	}
 	if err != nil {
-		return Toolchain{}, fmt.Errorf("unsupported Lean release %s", label)
+		return Toolchain{}, err
 	}
 	var want Profile
 	if err := json.Unmarshal(b, &want); err != nil {
@@ -173,34 +183,58 @@ func Project(ctx context.Context, dir string) (Toolchain, error) {
 }
 
 // Subprocess selects the project's pinned Lean and Lake for running commands.
-// It checks the release and revision without requiring native headers.
-// Use Project for compiler inspection and native bindings.
+// It checks installed versions and enforces the embedded revision when known.
+// For other exact releases the caller trusts the local installation. GoLean
+// probes its workers before use. Native bindings still require Project.
 func Subprocess(ctx context.Context, dir string) (Toolchain, error) {
 	label, err := projectRelease(dir)
 	if err != nil {
 		return Toolchain{}, err
 	}
-	// The revision is common to all platforms. A subprocess-only release
-	// has no native profile on any platform.
-	b, err := profiles.ReadFile("releases/" + label + ".json")
-	if os.IsNotExist(err) {
-		b, err = profiles.ReadFile("releases/" + label + "-subprocess.json")
-	}
+	want, err := reviewedRevision(label)
 	if err != nil {
-		return Toolchain{}, fmt.Errorf("unsupported Lean release %s", label)
-	}
-	var want Profile
-	if err := json.Unmarshal(b, &want); err != nil {
 		return Toolchain{}, err
 	}
 	t, err := installation(ctx, label)
 	if err != nil {
 		return Toolchain{}, err
 	}
-	if want.Release != label || t.Profile.Revision != want.Revision {
-		return Toolchain{}, fmt.Errorf("%s: expected revision %s, observed %s", label, want.Revision, t.Profile.Revision)
+	if want != "" && t.Profile.Revision != want {
+		return Toolchain{}, fmt.Errorf("%s: expected revision %s, observed %s", label, want, t.Profile.Revision)
 	}
 	return t, nil
+}
+
+// ReviewedRevision reports whether the revision matches an embedded release.
+// It makes no claim about the native ABI.
+func (t Toolchain) ReviewedRevision() bool {
+	rev, err := reviewedRevision(t.Profile.Release)
+	return err == nil && rev != "" && rev == t.Profile.Revision
+}
+
+func reviewedRevision(label string) (string, error) {
+	if !exact.MatchString(label) {
+		return "", fmt.Errorf("invalid release %q", label)
+	}
+	// Revisions are common to all platforms.
+	b, err := profiles.ReadFile("releases/" + label + ".json")
+	if os.IsNotExist(err) {
+		b, err = profiles.ReadFile("releases/" + label + "-subprocess.json")
+	}
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var p Profile
+	if err := json.Unmarshal(b, &p); err != nil {
+		return "", err
+	}
+	if p.Release != label || p.Revision == "" {
+		return "", fmt.Errorf("invalid embedded profile for %s", label)
+	}
+	return p.Revision, nil
 }
 
 func projectRelease(dir string) (string, error) {

@@ -79,16 +79,25 @@ the Go semantics library.
 
 Choose the check that matches the task.
 
-- `toolchain.Subprocess` checks the project pin, Lean version, reviewed
-  revision and Lake's Lean version without reading C headers. Queries,
-  editor sessions and ordinary `doctor` use this path. Lean 4.34.0 has
-  subprocess support only. See [downstream tests](projects.md).
+- `toolchain.Subprocess` checks the exact project pin, installed Lean
+  version, Git revision format and Lake's Lean version. For a release
+  with an embedded revision, a mismatch is fatal. For other releases,
+  you trust the installed toolchain. Check `tc.ReviewedRevision()` if
+  your policy requires an embedded revision. See [downstream tests](projects.md).
+- On unprofiled releases, environment, proof, compiler and synthesis
+  operations first elaborate their own worker in an empty directory.
+  This checks compatibility with the Lean APIs the worker uses. The
+  actual operation can still fail, for example on an incompatible project
+  import. Success is cached in memory by installation path, toolchain
+  identity and worker source. `GOLEAN_QUERY_CACHE=off` disables reuse.
 - `Toolchain.ToolPath` looks up a bundled executable without searching
   the caller's PATH. `golean exec` prefers bundled tools, then searches PATH
   for commands other than `lean`, `lake` and `leanc`.
 - `toolchain.Project` and `Open` also check the platform profile, exact
   Lake version and header hashes. The CLI uses these for `check`,
-  `inspect`, `bind` and `doctor dir native`.
+  `bind` and `doctor dir native`. The `inspect` command retains header
+  metadata when a native profile exists and uses subprocess selection
+  when no native profile exists.
 - Generated bindings and the native doctor probe check the runtime
   digest before loading code into the Go process.
 
@@ -137,7 +146,10 @@ golean inspect Hello examples/hello
 ```
 
 Doctor resolves the nearest pin and checks the Lake revision and a core
-elaboration. It records the library digest. Requesting native loading also
+elaboration. It reports `reviewed_revision` and, for an unprofiled pin,
+checks the environment and proof workers. An `elaborated` result says
+the script typechecked. It does not certify project code or replay proofs.
+Doctor also records the library digest when available. Requesting native loading also
 requires a matching binding release, header and reviewed library digest
 in toolchain. A successful load does not certify an export. This guard
 applies to the CLI probe and generated Open. The low-level Load API still takes a trusted path.

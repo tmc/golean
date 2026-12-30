@@ -1,12 +1,16 @@
-! golean inspect SC.Hierarchy .
-stderr 'unsupported Lean release v4.34.0'
 ! golean doctor . native
 stderr 'unsupported Lean release v4.34.0'
 ! golean bind . SC.Hierarchy main
 stderr 'unsupported Lean release v4.34.0'
+env ELAN_HOME_SAVED=$ELAN_HOME
+env ELAN_HOME=$WORK/empty
+! golean inspect SC.Hierarchy .
+stderr 'elan toolchain install leanprover/lean4:v4.34.0'
+env ELAN_HOME=$ELAN_HOME_SAVED
 [short] skip 'uses an installed Lean toolchain'
 [!lean:v4.34.0] skip 'Lean v4.34.0 is not installed'
 golean doctor .
+stdout '"reviewed_revision":true'
 stdout '"lake":"revision matched"'
 stdout '"elaboration":"core example checked"'
 

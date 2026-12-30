@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/golean/exp/internal/batchinspect"
+	"github.com/tmc/golean/internal/leanprobe"
 	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
@@ -111,6 +112,9 @@ func run(ctx context.Context, dir string, req request, consume func(*json.Decode
 	if req.Match != nil {
 		program = []byte(leanquery.Prelude + encoder + matcher)
 		proj.provenance.Script = fmt.Sprintf("%x", sha256.Sum256(program))
+	}
+	if err := leanprobe.Require(ctx, proj.tc, "synthesis", program); err != nil {
+		return err
 	}
 	if err := os.WriteFile(main, program, 0600); err != nil {
 		return err

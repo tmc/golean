@@ -7,6 +7,19 @@ on `golean/versions`. The sibling libgen main at
 bindings on macOS arm64. Set `LIBGEN=../libgen` for that layout. A generator that rejects
 `-profile` predates this workflow. Use host Clang during generation.
 
+## Checking subprocess compatibility
+
+Try an installed release without adding a profile or changing any project pin.
+
+```sh
+GOLEAN_TEST_UNPROFILED=v4.34.1 GOWORK=off go test -count=1 -v -run '^TestCompatibilityUnprofiledToolchain$' .
+```
+
+The test builds a temporary project, checks transitive `sorryAx` reporting,
+replays a proof in a fresh process, inspects an export and requires native
+selection to fail. It skips by default. A missing installation fails
+the explicit run. Keep the fixture on a release without an embedded revision.
+
 ## Trying a new release
 
 Install the exact release with elan. From GoLean's root, put the proposed

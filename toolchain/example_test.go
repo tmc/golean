@@ -42,3 +42,9 @@ func ExampleToolchain_ToolPath() {
 	fmt.Println(err)
 	// Output: invalid toolchain command "../lean"
 }
+
+func ExampleToolchain_ReviewedRevision() {
+	t := toolchain.Toolchain{Profile: toolchain.Profile{Release: "v4.34.0", Revision: "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b"}}
+	fmt.Println(t.ReviewedRevision())
+	// Output: true
+}

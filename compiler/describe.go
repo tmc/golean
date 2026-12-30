@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/golean/internal/leanprobe"
 	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
@@ -48,6 +49,14 @@ func DriverHash() [32]byte { return sha256.Sum256(driver) }
 // JSON output includes signatures, layouts, compiler IR and proof metadata.
 // Callers must apply their own trust and translation policies.
 func Describe(ctx context.Context, t toolchain.Toolchain, dir, root string) (json.RawMessage, error) {
+	if err := leanprobe.Require(ctx, t, "compiler", driver); err != nil {
+		return nil, err
+	}
+	if !t.ReviewedRevision() {
+		if err := lake.Check(ctx, t, dir); err != nil {
+			return nil, err
+		}
+	}
 	tmp, err := os.MkdirTemp("", "golean-driver-")
 	if err != nil {
 		return nil, err

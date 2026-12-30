@@ -86,7 +86,11 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		// Preserve header metadata where available. A mismatched profile is fatal.
 		tc, err := toolchain.Project(ctx, root)
+		if errors.Is(err, toolchain.ErrNoProfile) {
+			tc, err = toolchain.Subprocess(ctx, root)
+		}
 		if err != nil {
 			return err
 		}

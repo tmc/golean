@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmc/golean/internal/leanprobe"
 	"github.com/tmc/golean/lake"
 )
 
@@ -53,6 +54,9 @@ func Open(ctx context.Context, dir string, modules []string) (*Checker, error) {
 }
 
 func (c *Checker) start(ctx context.Context) error {
+	if err := leanprobe.Require(ctx, c.p.tc, "synthesis", source); err != nil {
+		return err
+	}
 	path := filepath.Join(c.dir, "Corpus.lean")
 	if err := os.WriteFile(path, source, 0600); err != nil {
 		return err
