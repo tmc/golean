@@ -5,8 +5,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,15 +18,24 @@ import (
 	"github.com/tmc/golean/worker"
 )
 
-type key struct {
-	root, digest string
-	source       [32]byte
+const (
+	probeProtocol          = "leanprobe/v1:lean --stdin LEAN_ABORT_ON_PANIC=1 #eval IO.println marker"
+	maxLeanExecutableBytes = 256 << 20
+)
+
+type probeMeta struct {
+	Protocol, Root, LeanPath, Identity string
+	LeanSHA256, SourceSHA256           string
 }
 
-var passed sync.Map // key -> struct{}
+var passed sync.Map // probeMeta -> struct{}
 
 // Require elaborates the actual worker without running main or loading the
-// project. Only successful checks can be reused, within this process.
+// project. Only successful checks are cached as compatibility hints (in memory
+// and, on darwin/linux unless GOLEAN_QUERY_CACHE=off, in a private per-user
+// directory) bound to installation identity, path, script, probe protocol, and
+// the Lean executable digest. Unusable or corrupt cache state fails open to a
+// fresh probe.
 func Require(ctx context.Context, tc toolchain.Toolchain, name string, source []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -31,20 +43,89 @@ func Require(ctx context.Context, tc toolchain.Toolchain, name string, source []
 	if tc.ReviewedRevision() {
 		return nil
 	}
-	k := key{tc.Root, tc.Identity().Digest, sha256.Sum256(source)}
-	cache := os.Getenv("GOLEAN_QUERY_CACHE") != "off"
-	if cache {
-		if _, ok := passed.Load(k); ok {
-			return nil
-		}
-	}
-	if err := check(ctx, tc, source); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := require(ctx, tc, source); err != nil {
 		return fmt.Errorf("%s worker probe on Lean %s (%s): %w", name, tc.Profile.Release, tc.Profile.Revision, err)
 	}
-	if cache {
-		passed.Store(k, struct{}{})
+	return ctx.Err()
+}
+
+func require(ctx context.Context, tc toolchain.Toolchain, source []byte) error {
+	if os.Getenv("GOLEAN_QUERY_CACHE") == "off" {
+		return check(ctx, tc, source)
 	}
+	meta, ok := buildProbeKey(tc, source)
+	if !ok {
+		return check(ctx, tc, source)
+	}
+	if _, ok := passed.Load(meta); ok {
+		return nil
+	}
+	done, err := checkWithDiskCache(ctx, tc, meta, source)
+	if err != nil {
+		return err
+	}
+	if !done {
+		if err := check(ctx, tc, source); err != nil {
+			return err
+		}
+	}
+	passed.Store(meta, struct{}{})
 	return nil
+}
+
+func buildProbeKey(tc toolchain.Toolchain, source []byte) (probeMeta, bool) {
+	path, err := tc.ToolPath("lean")
+	if err != nil {
+		return probeMeta{}, false
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return probeMeta{}, false
+	}
+	sum, err := fileSHA256(path, maxLeanExecutableBytes)
+	if err != nil {
+		return probeMeta{}, false
+	}
+	return probeMeta{
+		Protocol: probeProtocol, Root: tc.Root, LeanPath: path, Identity: tc.Identity().Digest,
+		LeanSHA256: fmt.Sprintf("%x", sum), SourceSHA256: fmt.Sprintf("%x", sha256.Sum256(source)),
+	}, true
+}
+
+func (m probeMeta) keyHex() string {
+	data, _ := json.Marshal(m)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func fileSHA256(path string, maxBytes int64) ([32]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return [32]byte{}, fmt.Errorf("%s is not a regular file", path)
+	}
+	if fi.Size() > maxBytes {
+		return [32]byte{}, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if n > maxBytes {
+		return [32]byte{}, fmt.Errorf("%s exceeds %d bytes", path, maxBytes)
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
 }
 
 func check(ctx context.Context, tc toolchain.Toolchain, source []byte) error {
@@ -53,8 +134,6 @@ func check(ctx context.Context, tc toolchain.Toolchain, source []byte) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	cmd := tc.Command(ctx, "lean", "--stdin")
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")

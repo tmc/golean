@@ -88,8 +88,13 @@ Choose the check that matches the task.
   operations first elaborate their own worker in an empty directory.
   This checks compatibility with the Lean APIs the worker uses. The
   actual operation can still fail, for example on an incompatible project
-  import. Success is cached in memory by installation path, toolchain
-  identity and worker source. `GOLEAN_QUERY_CACHE=off` disables reuse.
+  import. Successful probes are cached by installation path, toolchain
+  identity, Lean executable digest, worker source and probe protocol.
+  On macOS and Linux the private `golean-probe` user cache (or the
+  directory named by `GOLEAN_QUERY_CACHE`) shares these hints across
+  processes. A writer with your permissions could forge a hint and skip
+  the probe. The actual operation and its proof checks still run.
+  `GOLEAN_QUERY_CACHE=off` disables both disk and memory reuse.
 - `Toolchain.ToolPath` looks up a bundled executable without searching
   the caller's PATH. `golean exec` prefers bundled tools, then searches PATH
   for commands other than `lean`, `lake` and `leanc`.
