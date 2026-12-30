@@ -1,0 +1,47 @@
+name: Upstream Lean compatibility dry-run
+on:
+  schedule:
+    # Weekly Monday 09:00 UTC dry-run check of latest stable and latest RC;
+    # never modifies pins or opens issues/PRs.
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Optional exact Lean release pin to test (e.g. v4.38.0-rc2); defaults to latest stable + latest RC'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: macos-15
+    env:
+      GOWORK: 'off'
+      GOLEAN_QUERY_CACHE: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install pinned elan
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.1.2/elan-aarch64-apple-darwin.tar.gz
+          echo '79f4c33e497cd50864de2388fafff43f7ca98bd27f63847fb6a6b59102ae1fd1  elan.tar.gz' | shasum -a 256 -c -
+          tar xzf elan.tar.gz
+          ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run upstream Lean release compatibility dry-run
+        shell: bash
+        env:
+          UPSTREAM_RELEASE: ${{ inputs.release }}
+        run: |
+          set -o pipefail
+          args=(--inspect --json "$RUNNER_TEMP/upstream-report.json")
+          if [[ -n "$UPSTREAM_RELEASE" ]]; then
+            args+=(--release "$UPSTREAM_RELEASE")
+          fi
+          ./scripts/check-upstream-lean.sh "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
