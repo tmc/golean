@@ -798,6 +798,17 @@ func (e *Env) DefineTheorem(ctx context.Context, name expr.Name, propSrc, proofS
 	return child, info, nil
 }
 
+// A declaration reply may carry axioms both on the result and in its
+// nested declaration. Neither list can override restrictions on the other.
+func (r *wireDeclResp) axioms() []string {
+	axs := slices.Clone(r.Axioms)
+	if r.Info != nil {
+		axs = append(axs, r.Info.Axioms...)
+	}
+	slices.Sort(axs)
+	return slices.Compact(axs)
+}
+
 func (s *Session) handleDeclResponse(resp *wireDeclResp, policy AxiomPolicy) (*DeclInfo, error) {
 	if resp.Stale {
 		return nil, fmt.Errorf("%s: %w", resp.Error, ErrStaleHandle)
@@ -805,10 +816,11 @@ func (s *Session) handleDeclResponse(resp *wireDeclResp, policy AxiomPolicy) (*D
 	var info *DeclInfo
 	if resp.Info != nil {
 		decoded, err := s.decodeDeclInfo(resp.Info)
-		if err == nil {
-			info = decoded
-			info.Diagnostics = slices.Clone(resp.Diagnostics)
+		if err != nil {
+			return nil, err
 		}
+		info = decoded
+		info.Diagnostics = slices.Clone(resp.Diagnostics)
 	} else if resp.OK {
 		decoded, err := s.decodeDeclInfo(resp)
 		if err != nil {
@@ -817,7 +829,11 @@ func (s *Session) handleDeclResponse(resp *wireDeclResp, policy AxiomPolicy) (*D
 		info = decoded
 	}
 
-	if resp.Code == "has_sorry" || slices.Contains(resp.Axioms, "sorryAx") {
+	axs := resp.axioms()
+	if info != nil {
+		info.Axioms = axs
+	}
+	if resp.Code == "has_sorry" || slices.Contains(axs, "sorryAx") {
 		return info, fmt.Errorf("declaration depends on sorryAx: %w", ErrHasSorry)
 	}
 	if resp.Code == "not_complete" {

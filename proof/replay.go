@@ -91,15 +91,13 @@ func (s *Session) VerifyReplay(ctx context.Context, id StateID, policy AxiomPoli
 		return ReplayEvidence{}, s.mapRPCError(ctx, budgetTimeout, fmt.Errorf("independent kernel check: %w", err))
 	}
 
-	axs := kresp.Axioms
-	if kresp.Info != nil && len(kresp.Info.Axioms) > 0 {
-		axs = kresp.Info.Axioms
-	}
+	axs := kresp.axioms()
 	if axs == nil {
 		axs = []string{}
 	}
 	hasSorryAx := kresp.Code == "has_sorry" || slices.Contains(axs, "sorryAx")
 	violations := policy.Disallowed(axs)
+	policyRejected := kresp.Code == "policy_violation" || len(violations) > 0
 	kernelOK := kresp.OK || kresp.Code == "policy_violation"
 	kernelStatus := "invalid_proof"
 	if hasSorryAx {
@@ -110,7 +108,7 @@ func (s *Session) VerifyReplay(ctx context.Context, id StateID, policy AxiomPoli
 	stmtMatch := stmtID == h.statementID
 
 	ev := ReplayEvidence{
-		Verified:         freshOK && kernelStatus == "proved" && !hasSorryAx && len(violations) == 0 && stmtMatch,
+		Verified:         freshOK && kernelStatus == "proved" && !hasSorryAx && !policyRejected && stmtMatch,
 		FreshProcessOK:   freshOK,
 		KernelChecked:    kernelOK,
 		KernelStatus:     kernelStatus,
@@ -128,6 +126,9 @@ func (s *Session) VerifyReplay(ctx context.Context, id StateID, policy AxiomPoli
 	}
 	if hasSorryAx {
 		return ev, ErrHasSorry
+	}
+	if policyRejected && len(violations) == 0 {
+		return ev, fmt.Errorf("kernel worker rejected axiom policy: %w", ErrPolicyViolation)
 	}
 	if len(violations) > 0 {
 		return ev, fmt.Errorf("%s: %w", strings.Join(violations, ", "), ErrPolicyViolation)
