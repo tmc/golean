@@ -97,7 +97,17 @@ test_json="$TMP_LOG_DIR/native-tests.json"
 go test -p 1 -count=1 -timeout 25m -json \
   -run '^(TestSymbols|TestInline|TestVersion|TestPlatformTarget|TestLayout|TestScalars|TestString|TestOwnedArgument|TestNat|TestConstructor|TestIOResult|TestCallbacks|TestIntegrationConsumerLive|TestRichNative|TestIsolatedCyclicInductive|TestHello|TestNativeExample|TestCallbacksExample)$' \
   ./liblean . ./internal/bind ./examples/hello ./examples/native ./examples/callbacks \
-  > "$test_json"
+  > "$test_json" || {
+    # The temporary log is removed at exit. Keep test diagnostics in CI.
+    python3 - "$test_json" <<'PY'
+import json, sys
+for line in open(sys.argv[1]):
+    event = json.loads(line)
+    if event.get("Action") == "output" and not event.get("Output", "").startswith(("=== RUN", "--- PASS")):
+        print(event["Output"], end="", file=sys.stderr)
+PY
+    exit 1
+  }
 
 python3 - "$test_json" "liblean/surface.json" <<'PY'
 import json, sys
