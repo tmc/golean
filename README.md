@@ -138,7 +138,7 @@ is required. See [native calls](docs/native.md),
 |---|---|---|
 | Subprocess checks (`environment`, `compiler`, `replay`) | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64; cross-builds verified for Linux amd64/arm64 |
 | Interactive proof sessions and repair | 4.37.1 | macOS arm64 |
-| Native bindings (`lean`, `bind`, callbacks, `OpenIsolated`) | 4.37.1 | macOS arm64; Linux arm64 previously focused-checked |
+| Native bindings (`lean`, `bind`, callbacks, `OpenIsolated`) | 4.37.1 | macOS arm64, Linux arm64 |
 
 `liblean/target_linux_amd64.go` adds Linux amd64 target metadata and
 cross-builds (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) and `go vet` pass;

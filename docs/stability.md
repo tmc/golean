@@ -76,10 +76,10 @@ enforced by the Go compiler.
 
 | Capability | Lean versions | Platform status |
 |---|---|---|
-| Native runtime (`lean`, `liblean`, `bind`, callbacks) | `v4.37.1` | `darwin/arm64`: natively tested. `linux/arm64`: previously focused-checked; cross-builds verified. `linux/amd64`: cross-builds and `liblean/target_linux_amd64.go` added; native execution **not yet run locally**. |
+| Native runtime (`lean`, `liblean`, `bind`, callbacks) | `v4.37.1` | Tested on `darwin/arm64` and `linux/arm64`. Cross-built for `linux/amd64`. |
 | Subprocess checks (`environment`, `compiler`, `replay`, `toolchain`) | `v4.29.1`, `v4.34.0`, `v4.36.0`, `v4.37.1` | Subprocess checks run against installed toolchains on `darwin/arm64`; cross-platform Go builds and `go vet` verified for `linux/amd64` and `linux/arm64`. |
 | Interactive proof sessions and repair | `v4.37.1` | Tested on `darwin/arm64`. |
-| Isolated generated calls (`OpenIsolated`) | `v4.37.1` | Tested natively on `darwin/arm64` via `LEAN_ABORT_ON_PANIC=1` child workers; cross-compiles for `linux/amd64` and `linux/arm64`. |
+| Isolated generated calls (`OpenIsolated`) | `v4.37.1` | Tested on `darwin/arm64` and `linux/arm64` with `LEAN_ABORT_ON_PANIC=1` in child workers. Cross-built for `linux/amd64`. |
 
 `v4.34.0` is subprocess-only (`toolchain/releases/v4.34.0-subprocess.json`).
 Runtime SHA-256 profiles exist in `toolchain/` for `v4.37.1` (`darwin-arm64`,

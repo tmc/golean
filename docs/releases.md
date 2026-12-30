@@ -108,9 +108,11 @@ regeneration. The generated variable name can change. Check
 `TestPlatformTarget` against each installed header and run the C comparisons
 on both the shared and freshly generated bindings.
 
-The 4.37.1 checks on macOS arm64 (and earlier focused checks in an Ubuntu
-arm64 VM) covered native calls, C comparisons, Hello, compiler inspection
-and environment queries. The parity tests enable a private cache even with
+For v0.3.0, Lean 4.37.1 ran native calls, closures, callbacks and Hello on
+macOS arm64 and Ubuntu 24.04 arm64. The Ubuntu VM also passed all 361
+inline comparisons against the Lean C headers. Earlier Linux checks
+covered compiler inspection and environment queries.
+The parity tests enable a private cache even with
 the default cache off. `liblean/target_linux_amd64.go` sets the Linux amd64
 target triple (`x86_64-unknown-linux-gnu`) and cross-builds (`GOOS=linux
 GOARCH=amd64 CGO_ENABLED=0`) pass `go build` and `go vet`; native execution

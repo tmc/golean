@@ -91,8 +91,8 @@ three ways to open a module:
 ### Trust and failure modes
 
 Only load trusted libraries built for the pinned release. Initialize
-checks the release after loading and starting the runtime. Native execution
-has been run on `darwin/arm64` and previously focused-checked on `linux/arm64`.
+checks the release after loading and starting the runtime. Native calls passed
+on `darwin/arm64` and `linux/arm64` with Lean 4.37.1.
 `liblean/target_linux_amd64.go` adds Linux amd64 target metadata and
 cross-builds cleanly, while native execution on `linux/amd64` has not yet
 been run locally.

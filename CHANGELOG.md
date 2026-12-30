@@ -38,6 +38,7 @@
 - The [experimental MCP server](exp/README.md#experimental-mcp-server)
   interrupts blocked protocol pipes on cancellation and reports shutdown
   errors.
+
 ## v0.2.0
 
 GoLean adds native binding types and experimental tools for checking Lean

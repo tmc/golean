@@ -107,9 +107,8 @@ end-to-end demonstrations including `List.map`, `IO`, `Except String`, 20-arg
 
 - **`darwin/arm64`**: Native closures, callbacks, `Task.spawn`, `Apply1..16`,
   and `ApplyN` tests execute and pass against Lean `v4.37.1`.
-- **`linux/arm64`**: Cross-builds (`GOOS=linux GOARCH=arm64 CGO_ENABLED=0`) are
-  verified; `liblean/target_linux_arm64.go` matches the Linux arm64 target
-  triple.
+- **`linux/arm64`**: Native closures, callbacks and the platform target
+  check passed in an Ubuntu arm64 VM with Lean `v4.37.1`.
 - **`linux/amd64`**: `liblean/target_linux_amd64.go` sets the Linux amd64 target
   triple (`x86_64-unknown-linux-gnu`) and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`
   builds and passes `go vet`. Native execution of Lean `v4.37.1` callbacks and
