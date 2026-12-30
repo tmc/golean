@@ -88,6 +88,28 @@ with a closed proposition. Check its axioms and provenance separately.
 
 ## Develop and search
 
+For a single statement, open a session in a trusted, built project.
+The session resolves the project's Lean pin. `Prove` replays the tactics in
+a fresh process and checks the proof term in an independent kernel worker.
+
+```go
+func verify(ctx context.Context, dir string) (proof.ReplayEvidence, error) {
+    s, err := proof.Open(ctx, dir, proof.OpenOptions{UseCache: true})
+    if err != nil {
+        return proof.ReplayEvidence{}, err
+    }
+    defer s.Close()
+    return s.Prove(ctx, "∀ n : Nat, n + 0 = n", "simp", proof.CoreAxiomPolicy())
+}
+```
+
+When testing many proof candidates, use `env.CheckProofs` with a slice of
+`proof.ProofRequest`. Each request pairs an elaborated proposition with a
+tactic script. The session checks project contents at both ends of the
+batch. Inspect each result’s `Err` for individual rejections. A batch error
+discards all results. Use `VerifyReplay` for independent replay of a winning
+tactic state. Changes restored between snapshots can go undetected.
+
 | Task | Tool |
 |---|---|
 | Elaborate, check proofs, and isolate environments | [proof](proof) ([verify example](examples/verify), [expressions](docs/expressions.md)) |
@@ -150,7 +172,8 @@ require a matching profile and runtime.
 
 `liblean/target_linux_amd64.go` adds Linux amd64 target metadata and
 cross-builds (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) and `go vet` pass;
-native execution on `linux/amd64` has not yet been run locally. Run
+the native Linux amd64 [qualification job](.github/workflows/axioms.yml)
+is pending its first run. Run
 `golean qualify` to verify installed releases and observe exact
 `native_executed` vs `subprocess_passed` results. See
 [stability](docs/stability.md), [release checks](docs/releases.md), and

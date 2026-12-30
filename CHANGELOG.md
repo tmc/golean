@@ -6,6 +6,13 @@
   for subprocess work. Known revisions remain enforced. Unprofiled pins
   trust the local installation and trigger worker compatibility checks.
   `golean doctor` reports the distinction. Native requirements are unchanged.
+- `proof.Env.CheckProofs` shares input checks across a batch and discards
+  results on detected changes. `proof.Session.Prove` runs a tactic script
+  and returns independent replay evidence under an explicit axiom policy.
+- macOS and Linux reuse successful worker compatibility probes across
+  processes. Set `GOLEAN_QUERY_CACHE=off` to force fresh probes.
+- Added weekly stable and release candidate checks, and a native Linux
+  amd64 qualification job. Native execution is pending.
 
 ## v0.3.0
 

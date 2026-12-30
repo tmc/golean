@@ -113,6 +113,22 @@ Its extracted `lib/lean/libleanshared.so` matched the VM installation and
 `toolchain/runtime-v4.37.1-linux-arm64.sha256`. This digest covers only
 the main library.
 
+The Linux amd64 archive `lean-4.37.1-linux.tar.zst` had verified GitHub
+release SHA-256
+`dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1`.
+Its extracted `include/lean/{config.h,lean.h,mimalloc.h}` are byte-identical
+to `darwin-arm64` and `linux-arm64`; `include/lean/version.h` differs only in
+`LEAN_PLATFORM_TARGET` (`"x86_64-unknown-linux-gnu"`), matching
+`liblean/target_linux_amd64.go`. Static ELF dynamic-symbol inspection of its
+extracted `lib/lean/libleanshared.so` (SHA-256
+`56ded81cf7e8314eaa45126b793749b574a7dfe82f780b5412704a53faebce5e`, stored in
+`toolchain/runtime-v4.37.1-linux-amd64.sha256`) confirmed all 213 symbols in
+`liblean/surface.json` and `lean_initialize_runtime_module` are exported and
+retired `lean_string_data` is absent. Profile metadata lives in
+`toolchain/releases/v4.37.1-linux-amd64.json`. Native execution on a real
+`x86_64` Linux host is gated by `scripts/qualify-linux-amd64.sh` and the
+`linux-amd64-native` job in `.github/workflows/axioms.yml`.
+
 For Linux arm64 use the profile ending in `-linux-arm64.json`. Generation
 with libgen 75ba0147 differs from macOS in the version header digest,
 the platform string and floating-point min/max translations. Keep the
@@ -182,20 +198,49 @@ go test -C exp/fuzztape -count=1 ./...
 Record the commit, archive checksum, platform results and any unrun
 checks alongside the release notes. The short run omits live Lean checks.
 
+## Upstream Lean monitoring
+
+`.github/workflows/upstream-lean-check.yml` and `scripts/check-upstream-lean.sh`
+test the most recent stable release and release candidate weekly with
+read-only repository permissions. An exact manual pin selects one candidate.
+The job compares headers and runs `golean qualify` on reviewed revisions.
+Other pins run `TestCompatibilityUnprofiledToolchain` with the query cache
+disabled. Skipped checks, missing releases or failed probes fail the job.
+A dry run without `--inspect` only lists candidates.
+
 ## Local test loops
 
-Run `GOWORK=off go test -short ./...` to skip native probe builds,
-C comparisons, the live language server and installed-toolchain CLI cases.
+Compare 16 individual proof checks to a batch in the same warm session.
+The synthetic 8 MiB artifact makes the cost of checking inputs visible.
+Record host load alongside `ms/proof`. This excludes fresh replay.
 
-Run `GOWORK=off go test ./...` for local development. It includes native
-checks when available and exercises batch mutation detection without
-starting Lean workers for each case.
+```sh
+GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test -run '^$' -bench '^BenchmarkCheckProof$' ./proof
+```
 
-Set `GOLEAN_TEST_RELEASE` to enable live project tests for one installed
-release. Run the proof and external consumer checks together with
-`GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test ./proof . -run 'TestLiveProof|TestIntegrationConsumerLive'`.
-The consumer builds a temporary Lean project and a native library. The
-default suite runs its short tests only.
-The CI matrix runs the cross-version replay once per release. The MCP,
-search, proof trace and proof benchmark fixtures use v4.37.1. Run the
-[optional Fuzztape suite](../exp/fuzztape) from its own module.
+Routine fast loop (skips native probe builds, C comparisons, live LSP, and
+installed-toolchain CLI cases):
+
+```sh
+GOWORK=off go test -short -count=1 ./...
+```
+
+Routine package development loop (includes native probe, inline C comparisons,
+callbacks, and batch mutation checks on the pinned release):
+
+```sh
+GOWORK=off go test -count=1 . ./liblean ./internal/bind ./replay
+```
+
+Heavy live, cross-version, and full qualification loops:
+
+- `GOLEAN_TEST_RELEASE=v4.37.1 GOWORK=off go test ./proof . -run 'TestLiveProof|TestIntegrationConsumerLive'`
+  runs live proof sessions and the standalone external Go consumer (which builds
+  a temporary Lean project and native library).
+- `GOWORK=off go run ./cmd/golean qualify -releases v4.29.1,v4.34.0,v4.36.0,v4.37.1 -native -json`
+  runs full four-version subprocess, differential, and native qualification.
+- `./scripts/qualify-linux-amd64.sh` runs the strict non-skip native gate on a
+  real `linux/amd64` host.
+- The CI matrix runs the cross-version replay once per release. The MCP,
+  search, proof trace and proof benchmark fixtures use v4.37.1. Run the
+  [optional Fuzztape suite](../exp/fuzztape) from its own module.
