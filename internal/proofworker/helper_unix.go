@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package proofstate
+package proofworker
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func workerBuild(tc toolchain.Toolchain) (string, [][]string) {
 		{"lean", "-c", "Worker.c", "Worker.lean"},
 		{"leanc", "-O0", "-o", "worker", "Worker.c", "-lleanshared", "-Wl,-rpath," + filepath.Join(tc.Root, "lib", "lean")},
 	}
-	key := fmt.Sprintf("%q %q %s %s %x %q", tc.Profile.Revision, tc.Profile.Platform, runtime.GOOS, runtime.GOARCH, workerHash(), commands)
+	key := fmt.Sprintf("%q %q %s %s %x %q", tc.Profile.Revision, tc.Profile.Platform, runtime.GOOS, runtime.GOARCH, WorkerHash(), commands)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key))), commands
 }
 
@@ -44,15 +44,15 @@ func cacheDir() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		dir = filepath.Join(base, "golean-proofstate")
+		dir = filepath.Join(base, "golean-proofworker")
 	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return "", fmt.Errorf("invalid proofstate cache path %q", dir)
+		return "", fmt.Errorf("invalid proofworker cache path %q", dir)
 	}
 	parent := filepath.Dir(dir)
 	real, err := filepath.EvalSymlinks(parent)
 	if err != nil || real != parent {
-		return "", fmt.Errorf("unresolved proofstate cache parent %s", parent)
+		return "", fmt.Errorf("unresolved proofworker cache parent %s", parent)
 	}
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err

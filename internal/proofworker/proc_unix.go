@@ -1,6 +1,6 @@
 //go:build unix
 
-package proofstate
+package proofworker
 
 import (
 	"os/exec"
