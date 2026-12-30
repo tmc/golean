@@ -16,6 +16,31 @@ structure Flags where
   level   : UInt8
   code    : UInt32
 
+inductive Color where
+  | red
+  | green
+  | blue
+
+structure Inner where
+  tag   : UInt8
+  label : String
+
+structure Outer where
+  inner : Inner
+  count : UInt64
+  ok    : Bool
+  ratio : Float
+  color : Color
+
+inductive Choice where
+  | left (v : UInt64)
+  | right (v : UInt32)
+  | empty
+
+inductive Chain where
+  | nil
+  | cons (head : UInt64) (tail : Chain)
+
 @[export rich_ba_echo]
 def baEcho (b : ByteArray) : ByteArray := b
 
@@ -73,6 +98,12 @@ def optAdd (a b : Option UInt64) : Option UInt64 :=
   | some x, some y => some (x + y)
   | _, _ => none
 
+@[export rich_opt_str]
+def optStr (x : Option String) : Option String := x
+
+@[export rich_opt_u32]
+def optU32 (x : Option UInt32) : Option UInt32 := x
+
 @[export rich_pair64_echo]
 def pair64Echo (p : Pair64) : Pair64 := p
 
@@ -112,6 +143,15 @@ def arrayBump (xs : Array UInt64) : Array UInt64 := xs.map (· + 1)
 @[export rich_array_rev]
 def arrayRev (xs : Array String) : Array String := xs.reverse
 
+@[export rich_array_u32]
+def arrayU32 (xs : Array UInt32) : Array UInt32 := xs.map (· + 1)
+
+@[export rich_array_bool]
+def arrayBool (xs : Array Bool) : Array Bool := xs.map (!·)
+
+@[export rich_array_nested]
+def arrayNested (xs : Array (Array UInt64)) : Array (Array UInt64) := xs.reverse
+
 @[export rich_checked_head]
 def checkedHead (xs : Array UInt64) : Except String UInt64 :=
   match xs[0]? with
@@ -133,5 +173,90 @@ def checkedBump (xs : Array UInt64) : Except String (Array UInt64) :=
 @[export rich_checked_bytes]
 def checkedBytes (b : ByteArray) : Except String ByteArray :=
   if b.isEmpty then .error "empty" else .ok b
+
+@[export rich_signed_sum]
+def signedSum (a : Int8) (b : Int16) (c : Int32) (d : Int64) : Int64 :=
+  a.toInt64 + b.toInt64 + c.toInt64 + d
+
+@[export rich_float_add]
+def floatAdd (a b : Float) : Float := a + b
+
+@[export rich_float32_add]
+def float32Add (a b : Float32) : Float32 := a + b
+
+@[export rich_nat_add]
+def natAdd (a b : Nat) : Nat := a + b
+
+@[export rich_int_sub]
+def intSub (a b : Int) : Int := a - b
+
+@[export rich_list_rev]
+def listRev (xs : List String) : List String := xs.reverse
+
+@[export rich_list_prod]
+def listProd (xs : List (Prod UInt64 Bool)) : List (Prod UInt64 Bool) :=
+  xs.map fun (n, b) => (n + 1, !b)
+
+@[export rich_sum_flip]
+def sumFlip (s : Sum UInt64 String) : Sum String UInt64 :=
+  match s with
+  | .inl n => .inr n
+  | .inr str => .inl str
+
+@[export rich_except_code]
+def exceptCode (n : UInt64) : Except UInt64 String :=
+  if n == 0 then .error 404 else .ok s!"code:{n}"
+
+@[export rich_io_greet]
+def ioGreet (name : String) : IO String := do
+  if name.isEmpty then
+    throw (IO.userError "empty name")
+  return s!"hello {name}"
+
+@[export rich_io_inc]
+def ioInc (n : UInt64) : IO UInt64 := return n + 1
+
+@[export rich_io_const]
+def ioConst : IO UInt64 := return 77
+
+@[export rich_io_noop]
+def ioNoop (ok : Bool) : IO Unit := do
+  if !ok then
+    throw (IO.userError "failed noop")
+
+@[export rich_outer_echo]
+def outerEcho (o : Outer) : Outer :=
+  { o with
+    inner := { o.inner with tag := o.inner.tag + 1 }
+    count := o.count + 10
+    ok := !o.ok }
+
+@[export rich_color_next]
+def colorNext (c : Color) : Color :=
+  match c with
+  | .red => .green
+  | .green => .blue
+  | .blue => .red
+
+@[export rich_choice_echo]
+def choiceEcho (c : Choice) : Choice := c
+
+@[export rich_chain_sum]
+def chainSum : Chain → UInt64
+  | .nil => 0
+  | .cons h t => h + chainSum t
+
+@[export rich_chain_echo]
+def chainEcho (c : Chain) : Chain := c
+
+@[export rich_panic_get]
+def panicGet (xs : Array UInt64) (i : Nat) : UInt64 := xs[i]!
+
+@[export rich_spin]
+def spin (n : UInt64) : UInt64 := Id.run do
+  let mut acc : UInt64 := 0
+  for i in [:n.toNat] do
+    acc := acc + i.toUInt64 + 1
+  return acc
 
 end Rich

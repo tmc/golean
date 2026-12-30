@@ -15,3 +15,11 @@ func readExcept(o lean.Object) (lean.Object, error) {
 	}
 	return v, nil
 }
+
+// readExceptRaw validates an Except object and returns (isOk, payload, err).
+func readExceptRaw(o lean.Object) (bool, lean.Object, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) > 1 || liblean.CtorNumObjs(o) != 1 {
+		return false, 0, fmt.Errorf("unexpected Except layout")
+	}
+	return lean.Tag(o) == 1, lean.Field(o, 0), nil
+}

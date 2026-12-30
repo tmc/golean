@@ -1,4 +1,30 @@
 
+const (
+	maxCodecDepth = 4096
+	maxListLength = 1 << 20
+)
+
+func readUInt8(o lean.Object) (uint8, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xff {
+		return 0, fmt.Errorf("unexpected boxed UInt8 layout")
+	}
+	return uint8(lean.Unbox(o)), nil
+}
+
+func readUInt16(o lean.Object) (uint16, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffff {
+		return 0, fmt.Errorf("unexpected boxed UInt16 layout")
+	}
+	return uint16(lean.Unbox(o)), nil
+}
+
+func readUInt32(o lean.Object) (uint32, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffffffff {
+		return 0, fmt.Errorf("unexpected boxed UInt32 layout")
+	}
+	return uint32(lean.Unbox(o)), nil
+}
+
 func readUInt64(o lean.Object) (uint64, error) {
 	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
 		return 0, fmt.Errorf("unexpected boxed UInt64 layout")
@@ -6,9 +32,65 @@ func readUInt64(o lean.Object) (uint64, error) {
 	return liblean.UnboxUint64(o), nil
 }
 
+func readInt8(o lean.Object) (int8, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xff {
+		return 0, fmt.Errorf("unexpected boxed Int8 layout")
+	}
+	return lean.UnboxInt8(o), nil
+}
+
+func readInt16(o lean.Object) (int16, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffff {
+		return 0, fmt.Errorf("unexpected boxed Int16 layout")
+	}
+	return lean.UnboxInt16(o), nil
+}
+
+func readInt32(o lean.Object) (int32, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffffffff {
+		return 0, fmt.Errorf("unexpected boxed Int32 layout")
+	}
+	return lean.UnboxInt32(o), nil
+}
+
+func readInt64(o lean.Object) (int64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Int64 layout")
+	}
+	return lean.UnboxInt64(o), nil
+}
+
+func readBool(o lean.Object) (bool, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 1 {
+		return false, fmt.Errorf("unexpected boxed Bool layout")
+	}
+	return lean.Unbox(o) != 0, nil
+}
+
+func readFloat(o lean.Object) (float64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Float layout")
+	}
+	return lean.UnboxFloat(o), nil
+}
+
+func readFloat32(o lean.Object) (float32, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Float32 layout")
+	}
+	return lean.UnboxFloat32(o), nil
+}
+
 func readString(o lean.Object) (string, error) {
 	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != lean.TagString {
 		return "", fmt.Errorf("unexpected Lean String layout")
 	}
 	return lean.String(o), nil
+}
+
+func readUnit(o lean.Object) (struct{}, error) {
+	if o != lean.Box(0) {
+		return struct{}{}, fmt.Errorf("unexpected Lean Unit layout")
+	}
+	return struct{}{}, nil
 }

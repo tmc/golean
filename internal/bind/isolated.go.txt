@@ -1,0 +1,307 @@
+
+type isolatedConfig struct {
+	workerBinary string
+	workerCmd    func(context.Context) *exec.Cmd
+}
+
+// IsolatedOption configures OpenIsolated.
+type IsolatedOption func(*isolatedConfig)
+
+// WithWorkerBinary selects an executable to launch as the isolated worker
+// instead of re-executing the current process.
+func WithWorkerBinary(path string) IsolatedOption {
+	return func(c *isolatedConfig) { c.workerBinary = path }
+}
+
+// WithWorkerCommand supplies a custom command builder for the isolated worker.
+func WithWorkerCommand(fn func(context.Context) *exec.Cmd) IsolatedOption {
+	return func(c *isolatedConfig) { c.workerCmd = fn }
+}
+
+type cappedBuffer struct {
+	mu    sync.Mutex
+	buf   strings.Builder
+	limit int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.limit - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type isolatedLine struct {
+	line []byte
+	err  error
+}
+
+type isolatedHello struct {
+	GoleanIsolated    bool   `json:"golean_isolated"`
+	Nonce             string `json:"nonce"`
+	Digest            string `json:"digest"`
+	Error             string `json:"error,omitempty"`
+	SignatureMismatch bool   `json:"signature_mismatch,omitempty"`
+}
+
+type isolatedReq struct {
+	ID   uint64            `json:"id"`
+	Op   string            `json:"op"`
+	Args []json.RawMessage `json:"args,omitempty"`
+}
+
+type isolatedResp struct {
+	ID        uint64          `json:"id"`
+	OK        bool            `json:"ok"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	Err       string          `json:"err,omitempty"`
+	ExceptVal json.RawMessage `json:"except_val,omitempty"`
+}
+
+type isolatedClient struct {
+	mu           sync.Mutex
+	cmd          *exec.Cmd
+	workerCancel context.CancelFunc
+	stdin        io.WriteCloser
+	lines        chan isolatedLine
+	stderr       *cappedBuffer
+	waitOnce     sync.Once
+	waitErr      error
+	exitCode     int
+	closed       bool
+	deadErr      error
+	seq          uint64
+}
+
+func startIsolatedClient(ctx context.Context, libPath string, opts ...IsolatedOption) (*isolatedClient, error) {
+	if os.Getenv("GOLEAN_ISOLATED_DEPTH") != "" {
+		return nil, errors.New("golean: refusing recursive isolated worker spawn")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var cfg isolatedConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	var cmd *exec.Cmd
+	switch {
+	case cfg.workerCmd != nil:
+		cmd = cfg.workerCmd(workerCtx)
+		if cmd == nil || cmd.Path == "" {
+			workerCancel()
+			return nil, errors.New("golean: isolated worker command builder returned nil or empty command")
+		}
+	case cfg.workerBinary != "":
+		cmd = exec.CommandContext(workerCtx, cfg.workerBinary, "-golean-isolated-worker")
+	default:
+		exe, err := os.Executable()
+		if err != nil {
+			workerCancel()
+			return nil, fmt.Errorf("golean: resolve executable for isolated worker: %w", err)
+		}
+		cmd = exec.CommandContext(workerCtx, exe, "-golean-isolated-worker")
+	}
+	nonce := rand.Text()
+	baseEnv := cmd.Env
+	if baseEnv == nil {
+		baseEnv = os.Environ()
+	}
+	filtered := make([]string, 0, len(baseEnv)+5)
+	for _, kv := range baseEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "LEAN_ABORT_ON_PANIC", "GOLEAN_ISOLATED_DEPTH", "GOLEAN_ISOLATED_NONCE", "GOLEAN_ISOLATED_LIB", "GOLEAN_ISOLATED_DIGEST":
+			continue
+		}
+		filtered = append(filtered, kv)
+	}
+	cmd.Env = append(filtered,
+		"LEAN_ABORT_ON_PANIC=1",
+		"GOLEAN_ISOLATED_DEPTH=1",
+		"GOLEAN_ISOLATED_NONCE="+nonce,
+		"GOLEAN_ISOLATED_LIB="+libPath,
+		"GOLEAN_ISOLATED_DIGEST="+GeneratedABIDigest,
+	)
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	} else {
+		attr := *cmd.SysProcAttr
+		attr.Setpgid = true
+		cmd.SysProcAttr = &attr
+	}
+	cmd.WaitDelay = time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		workerCancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		workerCancel()
+		return nil, err
+	}
+	stderr := &cappedBuffer{limit: 64 << 10}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		workerCancel()
+		return nil, err
+	}
+	lines := make(chan isolatedLine, 1)
+	go func() {
+		defer close(lines)
+		r := bufio.NewReader(stdout)
+		for {
+			line, err := r.ReadBytes('\n')
+			if len(line) > 0 {
+				lines <- isolatedLine{line: line}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					lines <- isolatedLine{err: err}
+				}
+				return
+			}
+		}
+	}()
+	c := &isolatedClient{
+		cmd:          cmd,
+		workerCancel: workerCancel,
+		stdin:        stdin,
+		lines:        lines,
+		stderr:       stderr,
+	}
+	select {
+	case <-ctx.Done():
+		c.killAndWait()
+		return nil, ctx.Err()
+	case lr, ok := <-lines:
+		if !ok || lr.err != nil {
+			werr, code := c.killAndWait()
+			return nil, fmt.Errorf("golean: isolated worker handshake failed (exit %d): %v: %s", code, werr, strings.TrimSpace(stderr.String()))
+		}
+		var hello isolatedHello
+		if err := json.Unmarshal(lr.line, &hello); err != nil || !hello.GoleanIsolated || hello.Nonce != nonce {
+			c.killAndWait()
+			return nil, fmt.Errorf("golean: isolated worker failed handshake (binary may not call ServeIsolatedIfRequested): %q", strings.TrimSpace(string(lr.line)))
+		}
+		if hello.Error != "" {
+			c.killAndWait()
+			if hello.SignatureMismatch {
+				return nil, fmt.Errorf("%w: %s", ErrSignatureMismatch, hello.Error)
+			}
+			return nil, errors.New(hello.Error)
+		}
+		if hello.Digest != GeneratedABIDigest {
+			c.killAndWait()
+			return nil, fmt.Errorf("%w: isolated worker ABI digest %q does not match %q", ErrSignatureMismatch, hello.Digest, GeneratedABIDigest)
+		}
+	}
+	return c, nil
+}
+
+func (c *isolatedClient) wait() (error, int) {
+	c.waitOnce.Do(func() {
+		c.waitErr = c.cmd.Wait()
+		if c.cmd.ProcessState != nil {
+			c.exitCode = c.cmd.ProcessState.ExitCode()
+		} else {
+			c.exitCode = -1
+		}
+		c.workerCancel()
+	})
+	return c.waitErr, c.exitCode
+}
+
+func (c *isolatedClient) killAndWait() (error, int) {
+	_ = c.stdin.Close()
+	c.waitOnce.Do(func() {
+		if c.cmd.Process != nil {
+			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		}
+		c.waitErr = c.cmd.Wait()
+		if c.cmd.ProcessState != nil {
+			c.exitCode = c.cmd.ProcessState.ExitCode()
+		} else {
+			c.exitCode = -1
+		}
+		c.workerCancel()
+	})
+	return c.waitErr, c.exitCode
+}
+
+func (c *isolatedClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	c.killAndWait()
+	return nil
+}
+
+func (c *isolatedClient) call(ctx context.Context, op string, rawArgs []json.RawMessage) (*isolatedResp, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("golean: isolated bindings closed")
+	}
+	if c.deadErr != nil {
+		return nil, c.deadErr
+	}
+	c.seq++
+	req := isolatedReq{ID: c.seq, Op: op, Args: rawArgs}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	payload = append(payload, '\n')
+	if _, err := c.stdin.Write(payload); err != nil {
+		werr, code := c.killAndWait()
+		c.deadErr = &lean.IsolatedCallError{Symbol: op, ExitCode: code, Stderr: c.stderr.String(), Err: werr}
+		return nil, c.deadErr
+	}
+	select {
+	case <-ctx.Done():
+		c.killAndWait()
+		c.deadErr = ctx.Err()
+		return nil, ctx.Err()
+	case lr, ok := <-c.lines:
+		if !ok || lr.err != nil {
+			werr, code := c.wait()
+			if werr == nil && lr.err != nil {
+				werr = lr.err
+			}
+			c.deadErr = &lean.IsolatedCallError{Symbol: op, ExitCode: code, Stderr: c.stderr.String(), Err: werr}
+			return nil, c.deadErr
+		}
+		var resp isolatedResp
+		if err := json.Unmarshal(lr.line, &resp); err != nil {
+			c.killAndWait()
+			c.deadErr = fmt.Errorf("golean: decode isolated response for %s: %w", op, err)
+			return nil, c.deadErr
+		}
+		return &resp, nil
+	}
+}

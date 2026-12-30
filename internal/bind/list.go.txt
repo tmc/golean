@@ -1,0 +1,53 @@
+
+func newList[T any](xs []T, box func(T) (lean.Object, error)) (lean.Object, error) {
+	cur := lean.Box(0)
+	for i := len(xs) - 1; i >= 0; i-- {
+		v, err := box(xs[i])
+		if err != nil {
+			lean.Dec(cur)
+			return 0, fmt.Errorf("list element %d: %w", i, err)
+		}
+		cons, err := liblean.AllocCtor(1, 2, 0)
+		if err != nil {
+			lean.Dec(v)
+			lean.Dec(cur)
+			return 0, err
+		}
+		liblean.CtorSet(cons, 0, v)
+		liblean.CtorSet(cons, 1, cur)
+		cur = cons
+	}
+	return cur, nil
+}
+
+func readList[T any](l lean.Object, unbox func(lean.Object) (T, error)) ([]T, error) {
+	if l == 0 {
+		return nil, fmt.Errorf("unexpected null List object")
+	}
+	var xs []T
+	cur := l
+	for !lean.IsScalar(cur) {
+		if len(xs) >= maxListLength {
+			return nil, fmt.Errorf("Lean List exceeds maximum length %d", maxListLength)
+		}
+		if lean.Tag(cur) != 1 || liblean.CtorNumObjs(cur) != 2 {
+			return nil, fmt.Errorf("unexpected Lean List cons layout")
+		}
+		v, err := unbox(lean.Field(cur, 0))
+		if err != nil {
+			return nil, fmt.Errorf("list element %d: %w", len(xs), err)
+		}
+		xs = append(xs, v)
+		cur = lean.Field(cur, 1)
+		if cur == 0 {
+			return nil, fmt.Errorf("unexpected null List tail")
+		}
+	}
+	if tag := lean.Unbox(cur); tag != 0 {
+		return nil, fmt.Errorf("unexpected Lean List scalar tag %d", tag)
+	}
+	if xs == nil {
+		return []T{}, nil
+	}
+	return xs, nil
+}
