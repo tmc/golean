@@ -269,6 +269,7 @@ replace github.com/tmc/golean => %s
 		"GOWORK=off",
 		"CGO_ENABLED=0",
 		"GOLEAN_RICH_LIB="+libPath,
+		"GOLEAN_RICH_DIR="+dir,
 	)
 	out, err := testCmd.CombinedOutput()
 	if err != nil {
@@ -329,22 +330,20 @@ func TestUnsupportedNative(t *testing.T) {
 		decl    string
 		wantSub string
 	}{
-		{"Unsupported.arrayU32", "expected Array"},
-		{"Unsupported.exceptParam", "only as a result"},
-		{"Unsupported.exceptError", "expected Except"},
-		{"Unsupported.optString", "only Option UInt64"},
-		{"Unsupported.optU32", "only Option UInt64"},
 		{"Unsupported.wrap64Echo", `with IR "u64"`},
 		{"Unsupported.wrapStringEcho", "trivial"},
 		{"Unsupported.pairWithProofEcho", "erased"},
-		{"Unsupported.namedEcho", "object fields"},
 		{"Unsupported.emptyEcho", "tagged"},
 		{"Unsupported.withUSizeEcho", "usize"},
 		{"Unsupported.paramEcho", "unsupported"},
-		{"Unsupported.enumEcho", "u8"},
-		{"Unsupported.choiceEcho", "not a structure"},
-		{"Unsupported.chainEcho", "tobject"},
+		{"Unsupported.paramIndEcho", "unsupported"},
+		{"Unsupported.vecEcho", "unsupported"},
+		{"Unsupported.higherOrder", "unsupported"},
 		{"Unsupported.nullaryVal", "nullary export"},
+		{"Unsupported.exceptParam", "only as a result"},
+		{"Unsupported.partialLoop", "opaque or partial"},
+		{"Unsupported.opaqueVal", "is opaque"},
+		{"Unsupported.unsafeVal", "is unsafe"},
 	}
 
 	for _, tc := range wantRejects {
@@ -422,14 +421,29 @@ const richHarnessTestSrc = `package richbind
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"slices"
+	"errors"
 	"math"
+	"math/big"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/tmc/golean"
 )
+
+func TestMain(m *testing.M) {
+	if ServeIsolatedIfRequested() {
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 var (
 	openOnce sync.Once
@@ -441,10 +455,11 @@ func getBindings(t *testing.T) *Bindings {
 	t.Helper()
 	openOnce.Do(func() {
 		lib := os.Getenv("GOLEAN_RICH_LIB")
-		bindings, openErr = Open(t.Context(), lib)
+		dir := os.Getenv("GOLEAN_RICH_DIR")
+		bindings, openErr = OpenVerified(t.Context(), lib, dir)
 	})
 	if openErr != nil {
-		t.Fatalf("Open: %v", openErr)
+		t.Fatalf("OpenVerified: %v", openErr)
 	}
 	return bindings
 }
@@ -803,6 +818,225 @@ func TestScalarStructsNative(t *testing.T) {
 		if i%500 == 0 {
 			runtime.GC()
 		}
+	}
+}
+
+func TestR2TypesAndIOAndIsolatedNative(t *testing.T) {
+	b := getBindings(t)
+
+	// Signed fixed-width and floats.
+	if got, err := b.SignedSum(-5, -300, -70000, 100000); err != nil || got != 29695 {
+		t.Fatalf("SignedSum = (%d, %v)", got, err)
+	}
+	if got, err := b.FloatAdd(1.5, -0.25); err != nil || got != 1.25 {
+		t.Fatalf("FloatAdd = (%v, %v)", got, err)
+	}
+	if got, err := b.Float32Add(2.5, -0.5); err != nil || got != 2.0 {
+		t.Fatalf("Float32Add = (%v, %v)", got, err)
+	}
+
+	// Arbitrary-precision Nat and Int.
+	bigA, _ := new(big.Int).SetString("1234567890123456789012345678901234567890", 10)
+	bigB, _ := new(big.Int).SetString("9876543210987654321098765432109876543210", 10)
+	wantNat := new(big.Int).Add(bigA, bigB)
+	if got, err := b.NatAdd(bigA, bigB); err != nil || got.Cmp(wantNat) != 0 {
+		t.Fatalf("NatAdd = (%v, %v), want %v", got, err, wantNat)
+	}
+	negA := new(big.Int).Neg(bigA)
+	wantInt := new(big.Int).Sub(negA, bigB)
+	if got, err := b.IntSub(negA, bigB); err != nil || got.Cmp(wantInt) != 0 {
+		t.Fatalf("IntSub = (%v, %v), want %v", got, err, wantInt)
+	}
+
+	// Option String / UInt32 and Array UInt32 / Bool / Nested.
+	s := "hello"
+	if got, err := b.OptStr(&s); err != nil || got == nil || *got != s {
+		t.Fatalf("OptStr(&s) = (%v, %v)", got, err)
+	}
+	if got, err := b.OptStr(nil); err != nil || got != nil {
+		t.Fatalf("OptStr(nil) = (%v, %v)", got, err)
+	}
+	u32 := uint32(123456)
+	if got, err := b.OptU32(&u32); err != nil || got == nil || *got != u32 {
+		t.Fatalf("OptU32 = (%v, %v)", got, err)
+	}
+	if got, err := b.ArrayU32([]uint32{1, 2, 0xffffffff}); err != nil || !slices.Equal(got, []uint32{2, 3, 0}) {
+		t.Fatalf("ArrayU32 = (%v, %v)", got, err)
+	}
+	if got, err := b.ArrayBool([]bool{true, false, true}); err != nil || !slices.Equal(got, []bool{false, true, false}) {
+		t.Fatalf("ArrayBool = (%v, %v)", got, err)
+	}
+	if got, err := b.ArrayNested([][]uint64{{1, 2}, {3}}); err != nil || len(got) != 2 || !slices.Equal(got[0], []uint64{3}) || !slices.Equal(got[1], []uint64{1, 2}) {
+		t.Fatalf("ArrayNested = (%v, %v)", got, err)
+	}
+
+	// List, Prod, Sum.
+	if got, err := b.ListRev([]string{"a", "b", "c"}); err != nil || !slices.Equal(got, []string{"c", "b", "a"}) {
+		t.Fatalf("ListRev = (%v, %v)", got, err)
+	}
+	lp, err := b.ListProd([]Prod_UInt64_Bool{{Fst: 10, Snd: true}, {Fst: 20, Snd: false}})
+	if err != nil || len(lp) != 2 || lp[0] != (Prod_UInt64_Bool{Fst: 11, Snd: false}) || lp[1] != (Prod_UInt64_Bool{Fst: 21, Snd: true}) {
+		t.Fatalf("ListProd = (%v, %v)", lp, err)
+	}
+	sf1, err := b.SumFlip(Sum_UInt64_String{IsRight: false, Inl: 42})
+	if err != nil || !sf1.IsRight || sf1.Inr != 42 {
+		t.Fatalf("SumFlip(inl) = (%+v, %v)", sf1, err)
+	}
+	sf2, err := b.SumFlip(Sum_UInt64_String{IsRight: true, Inr: "abc"})
+	if err != nil || sf2.IsRight || sf2.Inl != "abc" {
+		t.Fatalf("SumFlip(inr) = (%+v, %v)", sf2, err)
+	}
+
+	// Non-String Except.
+	if got, err := b.ExceptCode(7); err != nil || got != "code:7" {
+		t.Fatalf("ExceptCode(7) = (%q, %v)", got, err)
+	}
+	if _, err := b.ExceptCode(0); err == nil {
+		t.Fatal("ExceptCode(0) succeeded, want *ExceptError[uint64]")
+	} else {
+		var ee *ExceptError[uint64]
+		if !errors.As(err, &ee) || ee.Value != 404 {
+			t.Fatalf("ExceptCode(0) err = %T %v, want *ExceptError[uint64]{404}", err, err)
+		}
+	}
+
+	// IO results (elided void RealWorld param, boxed scalar/string/unit results, IO.Error).
+	if got, err := b.IoInc(9); err != nil || got != 10 {
+		t.Fatalf("IoInc(9) = (%d, %v)", got, err)
+	}
+	if got, err := b.IoConst(); err != nil || got != 77 {
+		t.Fatalf("IoConst() = (%d, %v)", got, err)
+	}
+	if got, err := b.IoGreet("world"); err != nil || got != "hello world" {
+		t.Fatalf("IoGreet = (%q, %v)", got, err)
+	}
+	if _, err := b.IoGreet(""); err == nil {
+		t.Fatal("IoGreet empty succeeded, want *lean.Error")
+	} else {
+		var le *lean.Error
+		if !errors.As(err, &le) || !strings.Contains(le.Message, "empty name") {
+			t.Fatalf("IoGreet error = %v", err)
+		}
+	}
+	if err := b.IoNoop(true); err != nil {
+		t.Fatalf("IoNoop(true) = %v", err)
+	}
+	if err := b.IoNoop(false); err == nil {
+		t.Fatal("IoNoop(false) = nil, want error")
+	}
+
+	// Nested structure + enum + multi-ctor + recursive inductive.
+	if got, err := b.ColorNext(ColorRed); err != nil || got != ColorGreen {
+		t.Fatalf("ColorNext = (%v, %v)", got, err)
+	}
+	if _, err := b.ColorNext(Color(99)); err == nil {
+		t.Fatal("ColorNext(99) accepted invalid enum")
+	}
+	outerIn := Outer{
+		Inner: Inner{Tag: 7, Label: "hdr"},
+		Count: 5,
+		Ok:    true,
+		Ratio: 2.5,
+		Color: ColorBlue,
+	}
+	outerOut, err := b.OuterEcho(outerIn)
+	wantOuter := Outer{
+		Inner: Inner{Tag: 8, Label: "hdr"},
+		Count: 15,
+		Ok:    false,
+		Ratio: 2.5,
+		Color: ColorBlue,
+	}
+	if err != nil || outerOut != wantOuter {
+		t.Fatalf("OuterEcho = (%+v, %v), want %+v", outerOut, err, wantOuter)
+	}
+	for _, c := range []Choice{ChoiceLeft{V: 123}, ChoiceRight{V: 45}, ChoiceEmpty{}} {
+		got, err := b.ChoiceEcho(c)
+		if err != nil || got != c {
+			t.Fatalf("ChoiceEcho(%#v) = (%#v, %v)", c, got, err)
+		}
+	}
+	chain := ChainCons{Head: 10, Tail: ChainCons{Head: 20, Tail: ChainNil{}}}
+	if sum, err := b.ChainSum(chain); err != nil || sum != 30 {
+		t.Fatalf("ChainSum = (%d, %v)", sum, err)
+	}
+	if echo, err := b.ChainEcho(chain); err != nil || echo != chain {
+		t.Fatalf("ChainEcho = (%#v, %v)", echo, err)
+	}
+
+	// Direct panic returns default value without Go error (documented contract).
+	if got, err := b.PanicGet([]uint64{42}, big.NewInt(5)); err != nil || got != 0 {
+		t.Fatalf("direct PanicGet = (%d, %v), want (0, nil)", got, err)
+	}
+
+	// VerifyLibrary negative tests: stale .olean and mismatched ABI.
+	lib := os.Getenv("GOLEAN_RICH_LIB")
+	dir := os.Getenv("GOLEAN_RICH_DIR")
+	if err := VerifyLibrary(t.Context(), lib, dir); err != nil {
+		t.Fatalf("VerifyLibrary(fresh): %v", err)
+	}
+	future := time.Now().Add(2 * time.Minute)
+	olean := filepath.Join(dir, ".lake", "build", "lib", "lean", "Rich.olean")
+	if err := os.Chtimes(olean, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLibrary(t.Context(), lib, dir); !errors.Is(err, ErrStaleLibrary) {
+		t.Fatalf("VerifyLibrary(stale) = %v, want ErrStaleLibrary", err)
+	}
+
+	// Isolated worker tests: normal calls, Except, IO, panic detection, and cancellation.
+	iso, err := OpenIsolated(t.Context(), lib)
+	if err != nil {
+		t.Fatalf("OpenIsolated: %v", err)
+	}
+	defer iso.Close()
+
+	if got, err := iso.NatAdd(t.Context(), bigA, bigB); err != nil || got.Cmp(wantNat) != 0 {
+		t.Fatalf("iso.NatAdd = (%v, %v)", got, err)
+	}
+	if got, err := iso.FloatAdd(t.Context(), math.NaN(), 1.0); err != nil || !math.IsNaN(got) {
+		t.Fatalf("iso.FloatAdd(NaN) = (%v, %v)", got, err)
+	}
+	if got, err := iso.ChainEcho(t.Context(), chain); err != nil || got != chain {
+		t.Fatalf("iso.ChainEcho = (%#v, %v)", got, err)
+	}
+	if _, err := iso.ExceptCode(t.Context(), 0); err == nil {
+		t.Fatal("iso.ExceptCode(0) succeeded, want error")
+	} else {
+		var ee *ExceptError[uint64]
+		if !errors.As(err, &ee) || ee.Value != 404 {
+			t.Fatalf("iso.ExceptCode(0) = %v", err)
+		}
+	}
+	if _, err := iso.IoGreet(t.Context(), ""); err == nil {
+		t.Fatal("iso.IoGreet empty succeeded, want error")
+	} else {
+		var le *lean.Error
+		if !errors.As(err, &le) {
+			t.Fatalf("iso.IoGreet error = %T %v", err, err)
+		}
+	}
+	// Worker stays alive after normal Except/IO errors; now trigger a Lean panic.
+	if _, err := iso.PanicGet(t.Context(), []uint64{42}, big.NewInt(5)); err == nil {
+		t.Fatal("iso.PanicGet out of bounds succeeded, want *lean.IsolatedCallError")
+	} else {
+		var ice *lean.IsolatedCallError
+		if !errors.As(err, &ice) || ice.Symbol != "rich_panic_get" {
+			t.Fatalf("iso.PanicGet err = %T %v, want *lean.IsolatedCallError", err, err)
+		}
+	}
+
+	// Context cancellation kills child process group promptly.
+	iso2, err := OpenIsolated(t.Context(), lib)
+	if err != nil {
+		t.Fatalf("OpenIsolated(2): %v", err)
+	}
+	defer iso2.Close()
+	cctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = iso2.Spin(cctx, 50_000_000_000)
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		t.Fatalf("iso2.Spin cancel err = %v, want DeadlineExceeded/Canceled", err)
 	}
 }
 `

@@ -1,17 +1,12 @@
 package proofstate
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +14,7 @@ import (
 
 	"github.com/tmc/golean/exp/internal/batchinspect"
 	"github.com/tmc/golean/exp/synthesis"
+	"github.com/tmc/golean/internal/proofworker"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -37,52 +33,27 @@ type handleMeta struct {
 	hasSorry    bool
 }
 
-type stderrBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *stderrBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.buf.Len() < 64<<10 {
-		b.buf.Write(p[:min(len(p), (64<<10)-b.buf.Len())])
-	}
-	return len(p), nil
-}
-
-func (b *stderrBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // Session manages a persistent Lean 4 tactic worker bound to one project
 // snapshot. All methods serialize safely across goroutines. Call Close to
 // stop the worker and clean up temporary resources.
 type Session struct {
-	mu           sync.Mutex
-	root         string
-	tc           toolchain.Toolchain
-	opts         OpenOptions
-	budget       Budget
-	binding      Binding
-	sessionTag   string
-	gen          uint64
-	nextSeq      uint64
-	handles      map[StateID]*handleMeta
-	retired      map[StateID]struct{}
-	dir          string
-	cmd          *exec.Cmd
-	workerCancel context.CancelFunc
-	in           io.WriteCloser
-	out          *bufio.Reader
-	outRaw       io.ReadCloser
-	stderr       *stderrBuffer
-	checker      *synthesis.Checker
-	closed       bool
-	invalidated  bool
-	workerDead   bool
+	mu          sync.Mutex
+	root        string
+	tc          toolchain.Toolchain
+	opts        OpenOptions
+	budget      Budget
+	binding     Binding
+	sessionTag  string
+	gen         uint64
+	nextSeq     uint64
+	handles     map[StateID]*handleMeta
+	retired     map[StateID]struct{}
+	dir         string
+	worker      *proofworker.Process
+	checker     *synthesis.Checker
+	closed      bool
+	invalidated bool
+	workerDead  bool
 }
 
 // Open starts a persistent Lean 4 Elab.Tactic.SavedState worker for the Lean
@@ -257,196 +228,48 @@ func (s *Session) closeCheckerLocked() {
 
 func (s *Session) stopWorkerLocked() {
 	s.workerDead = true
-	if s.workerCancel != nil {
-		s.workerCancel()
-		s.workerCancel = nil
+	if s.worker != nil {
+		s.worker.Stop()
+		s.worker = nil
 	}
-	if s.cmd != nil {
-		killProcessGroup(s.cmd)
-	}
-	if s.in != nil {
-		_ = s.in.Close()
-		s.in = nil
-	}
-	if s.outRaw != nil {
-		_ = s.outRaw.Close()
-		s.outRaw = nil
-	}
-	s.out = nil
-	if s.cmd != nil {
-		_ = s.cmd.Wait()
-		s.cmd = nil
-	}
-}
-
-type optionKV struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
 }
 
 func (s *Session) startWorkerLocked(ctx context.Context) error {
-	args, err := workerArgs(ctx, s.tc, s.dir, s.opts.UseCache)
+	w, err := proofworker.Start(ctx, proofworker.StartConfig{
+		Root:       s.root,
+		Toolchain:  s.tc,
+		TmpDir:     s.dir,
+		Modules:    s.binding.Modules,
+		Options:    s.binding.Options,
+		UseCache:   s.opts.UseCache,
+		KernelOnly: false,
+		MaxBytes:   s.budget.MaxOutputBytes,
+	})
 	if err != nil {
-		return fmt.Errorf("prepare proofstate worker: %w", err)
+		return err
 	}
-	workerCtx, workerCancel := context.WithCancel(context.Background())
-	cmd := lake.Command(workerCtx, s.tc, s.root, args...)
-	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
-	isolateProcessGroup(cmd)
-	cmd.Cancel = func() error { killProcessGroup(cmd); return nil }
-	cmd.WaitDelay = time.Second
-	stderr := &stderrBuffer{}
-	cmd.Stderr = stderr
-
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		workerCancel()
-		return fmt.Errorf("worker stdin pipe: %w", err)
-	}
-	outRaw, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = in.Close()
-		workerCancel()
-		return fmt.Errorf("worker stdout pipe: %w", err)
-	}
-	if err := cmd.Start(); err != nil {
-		_ = in.Close()
-		_ = outRaw.Close()
-		workerCancel()
-		return fmt.Errorf("start proofstate worker: %w", err)
-	}
-
-	s.cmd = cmd
-	s.workerCancel = workerCancel
-	s.in = in
-	s.outRaw = outRaw
-	s.out = bufio.NewReaderSize(outRaw, 64<<10)
-	s.stderr = stderr
+	s.worker = w
 	s.workerDead = false
-
-	optList := make([]optionKV, 0, len(s.binding.Options))
-	for k, v := range s.binding.Options {
-		optList = append(optList, optionKV{Key: k, Value: v})
-	}
-	slices.SortFunc(optList, func(a, b optionKV) int { return strings.Compare(a.Key, b.Key) })
-
-	if err := json.NewEncoder(s.in).Encode(struct {
-		Modules []string   `json:"modules"`
-		Options []optionKV `json:"options,omitempty"`
-	}{
-		Modules: s.binding.Modules,
-		Options: optList,
-	}); err != nil {
-		s.stopWorkerLocked()
-		return fmt.Errorf("send worker init: %w", err)
-	}
-
-	startCtx := ctx
-	if _, ok := startCtx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		startCtx, cancel = context.WithTimeout(startCtx, 3*time.Minute)
-		defer cancel()
-	}
-	var pong struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if err := s.exchangeLocked(startCtx, s.budget.MaxOutputBytes, map[string]any{"cmd": "ping"}, &pong); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return fmt.Errorf("open proofstate worker: %w: %s", err, msg)
-		}
-		return fmt.Errorf("open proofstate worker: %w", err)
-	}
-	if !pong.OK {
-		s.stopWorkerLocked()
-		return fmt.Errorf("open proofstate worker: %s", pong.Error)
-	}
 	return s.checkFreshnessLocked(ctx)
 }
 
 func (s *Session) exchangeLocked(ctx context.Context, maxBytes int, payload map[string]any, dst any) error {
-	if s.workerDead || s.cmd == nil {
+	if s.workerDead || s.worker == nil {
 		return ErrStaleState
 	}
 	if maxBytes <= 0 {
 		maxBytes = s.budget.MaxOutputBytes
 	}
-	if err := ctx.Err(); err != nil {
+	err := s.worker.Exchange(ctx, maxBytes, payload, dst)
+	if err != nil {
+		s.clearHandlesLocked()
+		s.stopWorkerLocked()
+		if errors.Is(err, proofworker.ErrBudgetExceeded) {
+			return fmt.Errorf("%w: %v", ErrBudgetExceeded, err)
+		}
 		return err
 	}
-	nonce := rand.Text()
-	payload["nonce"] = nonce
-
-	cmd := s.cmd
-	done := make(chan struct{})
-	canceled := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		defer close(canceled)
-		killProcessGroup(cmd)
-	})
-
-	encodeErr := json.NewEncoder(s.in).Encode(payload)
-	var line []byte
-	var readErr error
-	if encodeErr == nil {
-		line, readErr = readLineBounded(s.out, maxBytes)
-	}
-
-	close(done)
-	if !stop() {
-		<-canceled
-		// Context expired or was cancelled: the worker was killed so a delayed
-		// response can never leak into a subsequent call.
-		s.clearHandlesLocked()
-		s.stopWorkerLocked()
-		return ctx.Err()
-	}
-
-	if encodeErr != nil {
-		s.clearHandlesLocked()
-		s.stopWorkerLocked()
-		return fmt.Errorf("write worker request: %w", encodeErr)
-	}
-	if readErr != nil {
-		s.clearHandlesLocked()
-		s.stopWorkerLocked()
-		if errors.Is(readErr, ErrBudgetExceeded) {
-			return readErr
-		}
-		return fmt.Errorf("read worker response: %w", readErr)
-	}
-
-	body, ok := bytes.CutPrefix(line, []byte(nonce+" "))
-	if !ok {
-		s.clearHandlesLocked()
-		s.stopWorkerLocked()
-		return fmt.Errorf("unexpected worker response framing")
-	}
-	if err := json.Unmarshal(body, dst); err != nil {
-		s.clearHandlesLocked()
-		s.stopWorkerLocked()
-		return fmt.Errorf("decode worker response: %w", err)
-	}
 	return nil
-}
-
-func readLineBounded(r *bufio.Reader, maxBytes int) ([]byte, error) {
-	var buf []byte
-	for {
-		chunk, err := r.ReadSlice('\n')
-		if len(buf)+len(chunk) > maxBytes {
-			return nil, fmt.Errorf("worker response exceeds %d bytes: %w", maxBytes, ErrBudgetExceeded)
-		}
-		buf = append(buf, chunk...)
-		if err == nil {
-			return buf, nil
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return nil, err
-	}
 }
 
 func (s *Session) newStateIDLocked() StateID {

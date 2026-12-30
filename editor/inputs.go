@@ -62,7 +62,7 @@ func (s *Session) fresh() error {
 		return err
 	}
 	if got != s.snapshot {
-		return fmt.Errorf("project inputs changed; rebuild dependencies and reopen %s", s.uri)
+		return fmt.Errorf("%w; rebuild dependencies and reopen %s", ErrInputsChanged, s.uri)
 	}
 	return nil
 }

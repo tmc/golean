@@ -2,8 +2,12 @@ package bind
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -182,32 +186,43 @@ func TestGenerateRichTypes(t *testing.T) {
 		// ByteArray param + return.
 		"v1, err := lean.NewByteArray(a1)",
 		"return lean.ByteArray(result)",
-		// Option UInt64 param + cleanup + return.
-		"v1 = lean.Box(0)",
-		"box1, err := liblean.BoxUint64(*a1)",
-		"ctor1, err := liblean.AllocCtor(1, 1, 0)",
-		"lean.Dec(box1)",
-		"liblean.CtorSet(ctor1, 0, box1)",
-		"lean.IsScalar(result)",
-		"lean.Unbox(result)",
-		"lean.Tag(result) != 1 || liblean.CtorNumObjs(result) != 1",
-		"inner := lean.Field(result, 0)",
-		"liblean.UnboxUint64(inner)",
+		// Option UInt64 marshal/unmarshal helpers.
+		"func marshal_Opt_UInt64(",
+		"lean.Box(0)",
+		"liblean.BoxUint64(*v)",
+		"liblean.AllocCtor(1, 1, 0)",
+		"liblean.CtorSet(c, 0, elem)",
+		"func unmarshal_Opt_UInt64(",
+		"lean.IsScalar(o)",
+		"lean.Unbox(o)",
+		"lean.Tag(o) != 1 || liblean.CtorNumObjs(o) != 1",
+		"lean.Field(o, 0)",
+		"readUInt64(",
 		// Struct marshaling using exact verified offsets.
-		"v1, err := liblean.AllocCtor(0, 0, 16)",
-		"liblean.CtorSetUint8(v1, 14, v1f0)",
-		"liblean.CtorSetUint8(v1, 15, a1.C)",
-		"liblean.CtorSetUint16(v1, 12, a1.E)",
-		"liblean.CtorSetUint32(v1, 8, a1.B)",
-		"liblean.CtorSetUint64(v1, 0, a1.A)",
+		"func marshal_MixedRev(",
+		"liblean.AllocCtor(0, 0, 16)",
+		"liblean.CtorSetUint8(c, 14, s0)",
+		"liblean.CtorSetUint8(c, 15, v.C)",
+		"liblean.CtorSetUint16(c, 12, v.E)",
+		"liblean.CtorSetUint32(c, 8, v.B)",
+		"liblean.CtorSetUint64(c, 0, v.A)",
 		// Struct unmarshaling + Bool validation.
-		"bf0 := liblean.CtorGetUint8(result, 14)",
+		"func unmarshal_MixedRev(",
+		"bf0 := liblean.CtorGetUint8(o, 14)",
 		"if bf0 > 1 {",
 		"out.D = bf0 != 0",
-		"out.C = liblean.CtorGetUint8(result, 15)",
-		"out.E = liblean.CtorGetUint16(result, 12)",
-		"out.B = liblean.CtorGetUint32(result, 8)",
-		"out.A = liblean.CtorGetUint64(result, 0)",
+		"out.C = liblean.CtorGetUint8(o, 15)",
+		"out.E = liblean.CtorGetUint16(o, 12)",
+		"out.B = liblean.CtorGetUint32(o, 8)",
+		"out.A = liblean.CtorGetUint64(o, 0)",
+		// Digest, manifest, verification, and isolated execution entrypoints.
+		"const GeneratedABIDigest =",
+		"var GeneratedSignatureManifest = SignatureManifest{",
+		"func VerifyLibrary(",
+		"func OpenVerified(",
+		"func OpenIsolated(",
+		"func ServeIsolated(",
+		"func ServeIsolatedIfRequested()",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing expected snippet %q in generated code:\n%s", want, got)
@@ -249,34 +264,9 @@ func TestGenerateRejections(t *testing.T) {
 			want: "unsupported Lean type",
 		},
 		{
-			name: "option_uint32",
-			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[{"kind":"const","name":"UInt32","args":[]}]}`, u64Type),
-			want: "only Option UInt64 is supported",
-		},
-		{
-			name: "option_bool",
-			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[{"kind":"const","name":"Bool","args":[]}]}`, u64Type),
-			want: "only Option UInt64 is supported",
-		},
-		{
-			name: "option_string",
-			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[{"kind":"const","name":"String","args":[]}]}`, u64Type),
-			want: "only Option UInt64 is supported",
-		},
-		{
-			name: "option_bytearray",
-			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[{"kind":"const","name":"ByteArray","args":[]}]}`, u64Type),
-			want: "only Option UInt64 is supported",
-		},
-		{
-			name: "option_nested",
-			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[`+optU64+`]}`, u64Type),
-			want: "only Option UInt64 is supported",
-		},
-		{
 			name: "option_no_args",
 			raw:  mkDesc("", "tobject", "u64", `{"kind":"const","name":"Option","args":[]}`, u64Type),
-			want: "only Option UInt64 is supported",
+			want: "Option requires 1 type argument",
 		},
 		{
 			name: "option_uint64_wrong_ir_object",
@@ -287,6 +277,11 @@ func TestGenerateRejections(t *testing.T) {
 			name: "option_uint64_wrong_ret_ir",
 			raw:  mkDesc("", "u64", "object", u64Type, optU64),
 			want: `with IR "object"`,
+		},
+		{
+			name: "higher_order_fun",
+			raw:  mkDesc("", "object", "u64", `{"kind":"fun"}`, u64Type),
+			want: "unsupported Lean type",
 		},
 		{
 			name: "trivial_one_field_struct",
@@ -317,7 +312,7 @@ func TestGenerateRejections(t *testing.T) {
 					{"name":"h","type":{"kind":"proof"},"layout":["erased"]}
 				]}]
 			}]`, "object", "u64", sType, u64Type),
-			want: `layout "erased" is not scalar`,
+			want: `layout "erased"`,
 		},
 		{
 			name: "struct_void_field",
@@ -329,19 +324,7 @@ func TestGenerateRejections(t *testing.T) {
 					{"name":"u","type":{"kind":"const","name":"Unit","args":[]},"layout":["void"]}
 				]}]
 			}]`, "object", "u64", sType, u64Type),
-			want: `layout "void" is not scalar`,
-		},
-		{
-			name: "struct_object_field",
-			raw: mkDesc(`[{
-				"name":"M.S","ir":"object","structure":true,"params":0,"indices":0,"recursive":false,"trivial":null,
-				"ctors":[{"name":"M.S.mk","ctor":{"name":"M.S.mk","cidx":0,"size":1,"usize":0,"ssize":8},"arity":2,
-				"fields":[
-					{"name":"s","type":{"kind":"const","name":"String","args":[]},"layout":["object",0]},
-					{"name":"a","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]}
-				]}]
-			}]`, "object", "u64", sType, u64Type),
-			want: "has 1 object fields",
+			want: `layout "void"`,
 		},
 		{
 			name: "struct_usize_field",
@@ -399,27 +382,22 @@ func TestGenerateRejections(t *testing.T) {
 			want: "indexed",
 		},
 		{
-			name: "non_structure_inductive",
+			name: "parameterized_inductive",
 			raw: mkDesc(`[{
-				"name":"M.S","ir":"object","structure":false,"params":0,"indices":0,"recursive":false,"trivial":null,
-				"ctors":[{"name":"M.S.mk","ctor":{"name":"M.S.mk","cidx":0,"size":0,"usize":0,"ssize":16},"arity":2,
-				"fields":[
-					{"name":"a","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]},
-					{"name":"b","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,8,"u64"]}
-				]}]
+				"name":"M.S","ir":"object","structure":false,"params":1,"indices":0,"recursive":false,"trivial":null,
+				"ctors":[{"name":"M.S.mk","ctor":{"name":"M.S.mk","cidx":0,"size":0,"usize":0,"ssize":8},"arity":1,
+				"fields":[{"name":"a","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]}]}]
 			}]`, "object", "u64", sType, u64Type),
-			want: "not a structure",
+			want: "parameterized",
 		},
 		{
-			name: "enum_multi_ctor",
+			name: "indexed_inductive",
 			raw: mkDesc(`[{
-				"name":"M.S","ir":"u8","structure":false,"params":0,"indices":0,"recursive":false,"trivial":null,
-				"ctors":[
-					{"name":"M.S.a","ctor":{"name":"M.S.a","cidx":0,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]},
-					{"name":"M.S.b","ctor":{"name":"M.S.b","cidx":1,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]}
-				]
-			}]`, "u8", "u64", sType, u64Type),
-			want: `with IR "u8"`,
+				"name":"M.S","ir":"object","structure":false,"params":0,"indices":1,"recursive":false,"trivial":null,
+				"ctors":[{"name":"M.S.mk","ctor":{"name":"M.S.mk","cidx":0,"size":0,"usize":0,"ssize":8},"arity":1,
+				"fields":[{"name":"a","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]}]}]
+			}]`, "object", "u64", sType, u64Type),
+			want: "indexed",
 		},
 		{
 			name: "struct_multi_ctor",
@@ -459,16 +437,16 @@ func TestGenerateRejections(t *testing.T) {
 			want: "does not match UInt64",
 		},
 		{
-			name: "struct_field_unsupported_float",
+			name: "struct_field_unsupported_sort",
 			raw: mkDesc(`[{
 				"name":"M.S","ir":"object","structure":true,"params":0,"indices":0,"recursive":false,"trivial":null,
 				"ctors":[{"name":"M.S.mk","ctor":{"name":"M.S.mk","cidx":0,"size":0,"usize":0,"ssize":16},"arity":2,
 				"fields":[
-					{"name":"a","type":{"kind":"const","name":"Float","args":[]},"layout":["scalar",8,0,"float"]},
+					{"name":"a","type":{"kind":"sort"},"layout":["scalar",8,0,"u64"]},
 					{"name":"b","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,8,"u64"]}
 				]}]
 			}]`, "object", "u64", sType, u64Type),
-			want: "unsupported type Float",
+			want: "unsupported type <sort>",
 		},
 		{
 			name: "struct_offset_out_of_bounds",
@@ -677,5 +655,144 @@ func TestGenerateMaxScalarSizeBoundary(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "liblean.AllocCtor(0, 0, 1023)") {
 		t.Fatalf("expected AllocCtor(0, 0, 1023) in generated output:\n%s", got)
+	}
+}
+
+func TestGenerateCompileMinimalSubsets(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "string_only",
+			raw: `{"root":"M","modules":["M"],"types":[],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"decls":[{"name":"M.greet","params":[{"ty":"object"}],"type":"object"},
+			         {"name":"M.add","params":[{"ty":"u64"},{"ty":"u64"}],"type":"u64"}],
+			"exports":[{"decl":"M.greet","module":"M","export":"m_greet","params":[{"name":"s","type":{"kind":"const","name":"String","args":[]}}],"ret":{"kind":"const","name":"String","args":[]}},
+			           {"decl":"M.add","module":"M","export":"m_add","params":[{"name":"a","type":{"kind":"const","name":"UInt64","args":[]}},{"name":"b","type":{"kind":"const","name":"UInt64","args":[]}}],"ret":{"kind":"const","name":"UInt64","args":[]}}]}`,
+		},
+		{
+			name: "bytearray_only",
+			raw: `{"root":"M","modules":["M"],"types":[],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"decls":[{"name":"M.echo","params":[{"ty":"object"}],"type":"object"}],
+			"exports":[{"decl":"M.echo","module":"M","export":"m_echo","params":[{"name":"b","type":{"kind":"const","name":"ByteArray","args":[]}}],"ret":{"kind":"const","name":"ByteArray","args":[]}}]}`,
+		},
+		{
+			name: "nat_int_only",
+			raw: `{"root":"M","modules":["M"],"types":[],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"decls":[{"name":"M.f","params":[{"ty":"tobject"},{"ty":"tobject"}],"type":"tobject"}],
+			"exports":[{"decl":"M.f","module":"M","export":"m_f","params":[{"name":"n","type":{"kind":"const","name":"Nat","args":[]}},{"name":"i","type":{"kind":"const","name":"Int","args":[]}}],"ret":{"kind":"const","name":"Int","args":[]}}]}`,
+		},
+		{
+			name: "float_only",
+			raw: `{"root":"M","modules":["M"],"types":[],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"decls":[{"name":"M.f","params":[{"ty":"float"},{"ty":"float32"}],"type":"float"}],
+			"exports":[{"decl":"M.f","module":"M","export":"m_f","params":[{"name":"a","type":{"kind":"const","name":"Float","args":[]}},{"name":"b","type":{"kind":"const","name":"Float32","args":[]}}],"ret":{"kind":"const","name":"Float","args":[]}}]}`,
+		},
+		{
+			name: "struct_only",
+			raw: `{"root":"M","modules":["M"],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"types":[{"name":"M.Pair","ir":"object","structure":true,"params":0,"indices":0,"recursive":false,"trivial":null,
+				"ctors":[{"name":"M.Pair.mk","ctor":{"name":"M.Pair.mk","cidx":0,"size":0,"usize":0,"ssize":16},"arity":2,
+				"fields":[{"name":"a","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]},
+				          {"name":"b","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,8,"u64"]}]}]}],
+			"decls":[{"name":"M.f","params":[{"ty":"object"}],"type":"object"}],
+			"exports":[{"decl":"M.f","module":"M","export":"m_f","params":[{"name":"p","type":{"kind":"const","name":"M.Pair","args":[]}}],"ret":{"kind":"const","name":"M.Pair","args":[]}}]}`,
+		},
+		{
+			name: "enum_only",
+			raw: `{"root":"M","modules":["M"],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"types":[{"name":"M.Color","ir":"u8","structure":false,"params":0,"indices":0,"recursive":false,"trivial":null,
+				"ctors":[{"name":"M.Color.red","ctor":{"name":"M.Color.red","cidx":0,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]},
+				         {"name":"M.Color.blue","ctor":{"name":"M.Color.blue","cidx":1,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]}]}],
+			"decls":[{"name":"M.f","params":[{"ty":"u8"}],"type":"u8"}],
+			"exports":[{"decl":"M.f","module":"M","export":"m_f","params":[{"name":"c","type":{"kind":"const","name":"M.Color","args":[]}}],"ret":{"kind":"const","name":"M.Color","args":[]}}]}`,
+		},
+		{
+			name: "inductive_only",
+			raw: `{"root":"M","modules":["M"],"policy":[],"axioms":[],"missing":[],"theorems":[],
+			"types":[{"name":"M.Choice","ir":"tobject","structure":false,"params":0,"indices":0,"recursive":false,"trivial":null,
+				"ctors":[{"name":"M.Choice.a","ctor":{"name":"M.Choice.a","cidx":0,"size":0,"usize":0,"ssize":8},"arity":1,
+				          "fields":[{"name":"x","type":{"kind":"const","name":"UInt64","args":[]},"layout":["scalar",8,0,"u64"]}]},
+				         {"name":"M.Choice.none","ctor":{"name":"M.Choice.none","cidx":1,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]}]}],
+			"decls":[{"name":"M.f","params":[{"ty":"tobject"}],"type":"tobject"}],
+			"exports":[{"decl":"M.f","module":"M","export":"m_f","params":[{"name":"c","type":{"kind":"const","name":"M.Choice","args":[]}}],"ret":{"kind":"const","name":"M.Choice","args":[]}}]}`,
+		},
+	}
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Version}}", "github.com/ebitengine/purego")
+	list.Dir = root
+	list.Env = append(os.Environ(), "GOWORK=off")
+	puregoOut, err := list.Output()
+	if err != nil {
+		t.Fatalf("go list purego: %v", err)
+	}
+	puregoVer := strings.TrimSpace(string(puregoOut))
+	goSum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	workDir := t.TempDir()
+	goMod := fmt.Sprintf("module bindcompile\n\ngo 1.25.0\n\nrequire (\n\tgithub.com/tmc/golean v0.0.0\n\tgithub.com/ebitengine/purego %s\n)\n\nreplace github.com/tmc/golean => %s\n", puregoVer, root)
+	if err := os.WriteFile(filepath.Join(workDir, "go.mod"), []byte(goMod), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "go.sum"), goSum, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range cases {
+		src, err := Generate(tc.name, testRecord(t, tc.raw))
+		if err != nil {
+			t.Fatalf("%s: Generate: %v", tc.name, err)
+		}
+		pkgDir := filepath.Join(workDir, tc.name)
+		if err := os.MkdirAll(pkgDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "gen.go"), src, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	build := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "./...")
+	build.Dir = workDir
+	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("generated minimal packages failed to compile: %v\n%s", err, out)
+	}
+}
+
+func TestGenerateEnumCleanupAfterHeapParam(t *testing.T) {
+	const desc = `{
+		"root":"M","modules":["M"],"policy":[],"axioms":[],"missing":[],"theorems":[],
+		"types":[{
+			"name":"M.Color","ir":"u8","structure":false,"params":0,"indices":0,"recursive":false,"trivial":null,
+			"ctors":[
+				{"name":"M.Color.red","ctor":{"name":"M.Color.red","cidx":0,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]},
+				{"name":"M.Color.blue","ctor":{"name":"M.Color.blue","cidx":1,"size":0,"usize":0,"ssize":0},"arity":0,"fields":[]}
+			]
+		}],
+		"decls":[{"name":"M.tag","params":[{"ty":"object"},{"ty":"u8"}],"type":"u64"}],
+		"exports":[{"decl":"M.tag","module":"M","export":"m_tag",
+			"params":[
+				{"name":"s","type":{"kind":"const","name":"String","args":[]}},
+				{"name":"c","type":{"kind":"const","name":"M.Color","args":[]}}
+			],
+			"ret":{"kind":"const","name":"UInt64","args":[]}}]
+	}`
+	srcBytes, err := Generate("enumleak", testRecord(t, desc))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	src := string(srcBytes)
+	want := "if !a1.Valid() {\n\t\t\tlean.Dec(v0)\n\t\t\treturn 0, fmt.Errorf(\"invalid Color value %d\", a1)\n\t\t}"
+	if !strings.Contains(src, want) {
+		t.Fatalf("expected %q in generated code:\n%s", want, src)
 	}
 }

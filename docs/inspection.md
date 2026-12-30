@@ -41,7 +41,11 @@ Inspection alone establishes neither kernel replay nor axiom acceptance.
 For repeated interactive queries, `environment.OpenSession` reuses the
 loaded environment. Close the session when done. Switching modules or
 changing local build inputs restarts the worker. Reopen after changes to
-external inputs.
+external inputs. Use `environment.DecodeExpr`, `(*Declaration).TypeAST`,
+and `(*Declaration).BodyAST` to bridge `Node` graphs into pure-Go
+`expr.Expr` ASTs, and package `proof` when you need trusted elaboration,
+`ModeKernel` vs `ModeMeta` evaluation, isolated `*Env` branches, or
+interactive tactic states; see [expressions and proofs](expressions.md).
 
 GoLean sets `LEAN_ABORT_ON_PANIC=1` for its query processes, persistent
 sessions and compiler inspection driver. A Lean panic stops the process
@@ -163,12 +167,16 @@ use qualified, trusted programs. A worker does not sandbox imports.
 
 ## Linux checks
 
-On Lean 4.37.1 a Linux arm64 VM ran the shared bindings, native C
+On Lean 4.37.1 a Linux arm64 VM previously ran the shared bindings, native C
 comparisons, Hello, compiler inspection and environment queries in both
 script and compiled modes. See [release checks](releases.md) for
 regeneration and runtime verification. The digest covers the main
 `libleanshared.so` file. Other libraries and the project must be trusted.
-Linux amd64 remains experimental and untested with 4.37.1.
+
+`liblean/target_linux_amd64.go` adds Linux amd64 target metadata
+(`x86_64-unknown-linux-gnu`) and cross-builds (`GOOS=linux GOARCH=amd64
+CGO_ENABLED=0 go build ./...` and `go vet ./...`) pass alongside
+`linux/arm64`. Native execution on `linux/amd64` has not yet been run locally.
 
 ## Recovering from session errors
 
@@ -177,13 +185,17 @@ Use `errors.Is` to choose the next action.
 | Error | Action |
 |---|---|
 | `environment.ErrQuery` | Correct the request and reuse the worker. |
-| `environment.ErrSessionClosed` | Open a new session. |
+| `environment.ErrSessionClosed`, `environment.ErrInputsChanged` | Open a new session (or let the next request restart on module change). |
 | `editor.ErrStaleVersion` | Retry with a higher buffer version. |
-| `editor.ErrSessionClosed` | Reopen the file. |
+| `editor.ErrSessionClosed`, `editor.ErrInputsChanged` | Reopen the file. |
+| `proof.ErrRejected`, `proof.ErrNotDefEq`, `proof.ErrNotComplete`, `proof.ErrHasSorry`, `proof.ErrPolicyViolation`, `proof.ErrBudgetExceeded` | Correct the request; the parent `*proof.Env` and session stay valid. |
+| `proof.ErrStaleHandle`, `proof.ErrSessionClosed`, `proof.ErrInputsChanged`, `proof.ErrStaleBuild` | Restart or reopen the `proof.Session` after rebuilding if needed. |
 
-OpenSession checks Lake's selected Lean revision on every worker start.
-Its context bounds startup. Close the session explicitly when done.
-Cancellation during an exchange or a broken reply stream ends the session.
-The editor's Open context instead controls the server lifetime. When
-providing a command to OpenCommand, use exec.CommandContext. A failed
-exchange with a synthesis.Checker also requires a fresh checker.
+`environment.OpenSession` and `proof.Open` bound startup with their `ctx`
+argument; canceling an in-flight call terminates the worker. Close sessions
+explicitly when done (all `Close()` methods are idempotent and
+concurrency-safe). `editor.Open` controls the server lifetime with its `ctx`
+(use `editor.OpenDetached` to bound startup only). When providing a command
+to `editor.OpenCommand`, use `exec.CommandContext`. A failed exchange with
+a `synthesis.Checker` requires a fresh checker. See
+[concurrency and lifetimes](concurrency.md) for full details.

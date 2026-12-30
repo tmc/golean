@@ -1,0 +1,253 @@
+
+var (
+	// ErrSignatureMismatch reports that a Lean shared library's symbols, ABI
+	// digest, or inspected signatures do not match the generated Go bindings.
+	ErrSignatureMismatch = lean.ErrSignatureMismatch
+	// ErrStaleLibrary reports that a Lean shared library is older than its
+	// project's sources or built .olean files.
+	ErrStaleLibrary = lean.ErrStaleLibrary
+)
+
+// SignatureManifest describes the Lean exports and ABI layouts expected by
+// these generated bindings.
+type SignatureManifest struct {
+	Root      string
+	Release   string
+	Revision  string
+	ABIDigest string
+	Exports   []ExportSignature
+	Types     []TypeLayout
+}
+
+// ExportSignature describes one @[export] function signature and IR ABI.
+type ExportSignature struct {
+	Decl   string
+	Export string
+	Params []ParamSignature
+	Ret    TypeSignature
+}
+
+// ParamSignature describes one parameter's Lean and IR types.
+type ParamSignature struct {
+	Name string
+	Lean string
+	IR   string
+}
+
+// TypeSignature describes a Lean type and its compiler IR type.
+type TypeSignature struct {
+	Lean string
+	IR   string
+}
+
+// TypeLayout describes a local Lean inductive/structure layout expected by the ABI.
+type TypeLayout struct {
+	Name      string
+	IR        string
+	Structure bool
+	Params    int
+	Indices   int
+	Recursive bool
+	Trivial   *int
+	Ctors     []CtorLayout
+}
+
+// CtorLayout describes one constructor's storage layout.
+type CtorLayout struct {
+	Name   string
+	Cidx   int
+	Size   int
+	USize  int
+	SSize  int
+	Fields []FieldLayout
+}
+
+// FieldLayout describes one constructor field's Lean type and storage slot.
+type FieldLayout struct {
+	Name       string
+	Lean       string
+	LayoutKind string
+	Index      int
+	Size       int
+	Offset     int
+	IR         string
+}
+
+func canonicalLeanType(t compiler.LeanType) string {
+	b, _ := json.Marshal(t)
+	return string(b)
+}
+
+func verifyLibrary(ctx context.Context, libPath, projectDir string) error {
+	if liblean.HeaderCommit != GeneratedSignatureManifest.Revision {
+		return fmt.Errorf("%w: liblean revision %s does not match bindings %s", ErrSignatureMismatch, liblean.HeaderCommit, GeneratedSignatureManifest.Revision)
+	}
+	libInfo, err := os.Stat(libPath)
+	if err != nil {
+		return err
+	}
+	tc, err := toolchain.Project(ctx, projectDir)
+	if err != nil {
+		return err
+	}
+	if tc.Profile.Release != GeneratedSignatureManifest.Release || tc.Profile.Revision != GeneratedSignatureManifest.Revision {
+		return fmt.Errorf("%w: project toolchain (%s, %s) does not match bindings (%s, %s)",
+			ErrSignatureMismatch, tc.Profile.Release, tc.Profile.Revision, GeneratedSignatureManifest.Release, GeneratedSignatureManifest.Revision)
+	}
+	rec, err := compiler.Inspect(ctx, tc, projectDir, GeneratedSignatureManifest.Root)
+	if err != nil {
+		return err
+	}
+	d, err := rec.Decode()
+	if err != nil {
+		return err
+	}
+	if err := verifyDescription(d); err != nil {
+		return err
+	}
+	if err := verifyFreshness(libPath, libInfo, projectDir, d.Modules); err != nil {
+		return err
+	}
+	if err := lean.Load(tc.RuntimePath()); err != nil {
+		return err
+	}
+	lib, err := lean.Open(libPath)
+	if err != nil {
+		return err
+	}
+	if err := checkLibraryABIDigest(lib); err != nil {
+		return err
+	}
+	var initFn func(uint8) lean.Object
+	initSym := "initialize_" + strings.ReplaceAll(GeneratedSignatureManifest.Root, ".", "_")
+	if err := lib.Func(&initFn, initSym); err != nil {
+		return fmt.Errorf("%w: missing initializer %s: %v", ErrSignatureMismatch, initSym, err)
+	}
+	for _, exp := range GeneratedSignatureManifest.Exports {
+		var fn func()
+		if err := lib.Func(&fn, exp.Export); err != nil {
+			return fmt.Errorf("%w: missing export symbol %s: %v", ErrSignatureMismatch, exp.Export, err)
+		}
+	}
+	return nil
+}
+
+func checkLibraryABIDigest(lib *lean.Library) error {
+	var abiFn func() string
+	sym := "_golean_abi_" + strings.ReplaceAll(GeneratedSignatureManifest.Root, ".", "_")
+	if err := lib.Func(&abiFn, sym); err == nil {
+		if got := abiFn(); got != GeneratedABIDigest {
+			return fmt.Errorf("%w: library ABI digest %q does not match bindings %q", ErrSignatureMismatch, got, GeneratedABIDigest)
+		}
+	}
+	return nil
+}
+
+func verifyDescription(d *compiler.Description) error {
+	m := GeneratedSignatureManifest
+	if d.Root != m.Root {
+		return fmt.Errorf("%w: root module %q does not match %q", ErrSignatureMismatch, d.Root, m.Root)
+	}
+	decls := make(map[string]compiler.Decl, len(d.Decls))
+	for _, x := range d.Decls {
+		decls[x.Name] = x
+	}
+	policy := make(map[string]string, len(d.Policy))
+	for _, p := range d.Policy {
+		policy[p.Decl] = p.Reason
+	}
+	var rootExports []compiler.Export
+	for _, x := range d.Exports {
+		if x.Module == d.Root {
+			rootExports = append(rootExports, x)
+		}
+	}
+	if len(rootExports) != len(m.Exports) {
+		return fmt.Errorf("%w: module %s has %d exports, bindings expect %d", ErrSignatureMismatch, d.Root, len(rootExports), len(m.Exports))
+	}
+	for i, want := range m.Exports {
+		got := rootExports[i]
+		if got.Decl != want.Decl || got.Export != want.Export {
+			return fmt.Errorf("%w: export %d is (%s, %s), bindings expect (%s, %s)", ErrSignatureMismatch, i, got.Decl, got.Export, want.Decl, want.Export)
+		}
+		if reason, blocked := policy[got.Decl]; blocked {
+			return fmt.Errorf("%w: export %s has policy restriction: %s", ErrSignatureMismatch, got.Decl, reason)
+		}
+		ir, ok := decls[got.Decl]
+		if !ok || ir.Extern || len(ir.Params) != len(got.Params) {
+			return fmt.Errorf("%w: export %s missing IR or arity mismatch", ErrSignatureMismatch, got.Decl)
+		}
+		if len(got.Params) != len(want.Params) {
+			return fmt.Errorf("%w: export %s has %d params, bindings expect %d", ErrSignatureMismatch, got.Decl, len(got.Params), len(want.Params))
+		}
+		for j, wp := range want.Params {
+			gp := got.Params[j]
+			if gp.Name != wp.Name || canonicalLeanType(gp.Type) != wp.Lean || ir.Params[j].Ty != wp.IR {
+				return fmt.Errorf("%w: export %s param %d changed", ErrSignatureMismatch, got.Decl, j)
+			}
+		}
+		if canonicalLeanType(got.Ret) != want.Ret.Lean || ir.Type != want.Ret.IR {
+			return fmt.Errorf("%w: export %s result type changed", ErrSignatureMismatch, got.Decl)
+		}
+	}
+	typesByName := make(map[string]compiler.TypeDef, len(d.Types))
+	for _, td := range d.Types {
+		if _, dup := typesByName[td.Name]; dup {
+			return fmt.Errorf("%w: duplicate type %s", ErrSignatureMismatch, td.Name)
+		}
+		typesByName[td.Name] = td
+	}
+	for _, wt := range m.Types {
+		gt, ok := typesByName[wt.Name]
+		if !ok {
+			return fmt.Errorf("%w: missing type %s", ErrSignatureMismatch, wt.Name)
+		}
+		if gt.IR != wt.IR || gt.Structure != wt.Structure || gt.Params != wt.Params || gt.Indices != wt.Indices || gt.Recursive != wt.Recursive {
+			return fmt.Errorf("%w: type %s header layout changed", ErrSignatureMismatch, wt.Name)
+		}
+		if (gt.Trivial == nil) != (wt.Trivial == nil) || (gt.Trivial != nil && *gt.Trivial != *wt.Trivial) {
+			return fmt.Errorf("%w: type %s trivial layout changed", ErrSignatureMismatch, wt.Name)
+		}
+		if len(gt.Ctors) != len(wt.Ctors) {
+			return fmt.Errorf("%w: type %s constructor count changed", ErrSignatureMismatch, wt.Name)
+		}
+		for ci, wc := range wt.Ctors {
+			gc := gt.Ctors[ci]
+			if gc.Name != wc.Name || gc.Ctor.Cidx != wc.Cidx || gc.Ctor.Size != wc.Size || gc.Ctor.USize != wc.USize || gc.Ctor.SSize != wc.SSize || len(gc.Fields) != len(wc.Fields) {
+				return fmt.Errorf("%w: type %s constructor %s layout changed", ErrSignatureMismatch, wt.Name, wc.Name)
+			}
+			for fi, wf := range wc.Fields {
+				gf := gc.Fields[fi]
+				if gf.Name != wf.Name || canonicalLeanType(gf.Type) != wf.Lean || gf.Layout.Kind != wf.LayoutKind || gf.Layout.Index != wf.Index || gf.Layout.Size != wf.Size || gf.Layout.Offset != wf.Offset || gf.Layout.Type != wf.IR {
+					return fmt.Errorf("%w: type %s.%s field %s layout changed", ErrSignatureMismatch, wt.Name, wc.Name, wf.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func verifyFreshness(libPath string, libInfo os.FileInfo, projectDir string, modules []string) error {
+	libTime := libInfo.ModTime()
+	for _, mod := range modules {
+		rel := filepath.FromSlash(strings.ReplaceAll(mod, ".", "/"))
+		oleanPath := filepath.Join(projectDir, ".lake", "build", "lib", "lean", rel+".olean")
+		oleanInfo, err := os.Stat(oleanPath)
+		if err != nil {
+			return fmt.Errorf("%w: missing built module %s: %v", ErrStaleLibrary, oleanPath, err)
+		}
+		if oleanInfo.ModTime().After(libTime) {
+			return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, oleanPath, libPath)
+		}
+		srcPath := filepath.Join(projectDir, rel+".lean")
+		if srcInfo, err := os.Stat(srcPath); err == nil {
+			if srcInfo.ModTime().After(oleanInfo.ModTime()) {
+				return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, srcPath, oleanPath)
+			}
+			if srcInfo.ModTime().After(libTime) {
+				return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, srcPath, libPath)
+			}
+		}
+	}
+	return nil
+}

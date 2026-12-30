@@ -30,7 +30,8 @@ const usage = `usage: golean doctor [dir] [native]
        golean diff old/surface.json new/surface.json
        golean exec v4.x.y command [args...]
        golean preview candidate.json /path/to/libgen
-       golean test v4.x.y /path/to/libgen`
+       golean test v4.x.y /path/to/libgen
+       golean qualify [-releases list] [-native] [-json] [-dir path]`
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
@@ -100,6 +101,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "doctor" {
 		return doctor(ctx, args[1:])
+	}
+	if len(args) > 0 && args[0] == "qualify" {
+		return runQualify(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) == 1 && args[0] == "check" {
 		t, err := toolchain.Project(ctx, ".")

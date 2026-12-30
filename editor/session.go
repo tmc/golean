@@ -27,6 +27,10 @@ var ErrSessionClosed = errors.New("editor session is closed")
 // The rejected edit leaves the session unchanged.
 var ErrStaleVersion = errors.New("stale editor version")
 
+// ErrInputsChanged indicates that tracked project inputs changed on disk
+// after the editor session opened.
+var ErrInputsChanged = errors.New("project inputs changed")
+
 // Position uses zero-based lines and UTF-16 character offsets.
 type Position struct {
 	Line      int `json:"line"`
@@ -90,10 +94,41 @@ func Open(ctx context.Context, file string) (*Session, error) {
 	return OpenCommand(path, cmd)
 }
 
+// OpenDetached starts the project's pinned Lean language server, using ctx to
+// bound startup and initialization only. Canceling ctx after OpenDetached
+// returns does not terminate the session. Only open trusted projects.
+func OpenDetached(ctx context.Context, file string) (*Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(file)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := toolchain.Find(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	tc, err := toolchain.Subprocess(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	cmd := tc.Command(context.Background(), "lean", "--server")
+	cmd.Dir = dir
+	return openCommand(ctx, path, cmd)
+}
+
 // OpenCommand starts a trusted Lean language server for file. Set cmd.Dir
 // to the project root. Use exec.CommandContext to bound the session lifetime.
 // OpenCommand owns the command, its standard streams and its process group.
 func OpenCommand(file string, cmd *exec.Cmd) (*Session, error) {
+	return openCommand(context.Background(), file, cmd)
+}
+
+func openCommand(startupCtx context.Context, file string, cmd *exec.Cmd) (*Session, error) {
+	if err := startupCtx.Err(); err != nil {
+		return nil, err
+	}
 	if cmd == nil || cmd.Dir == "" {
 		return nil, errors.New("missing server command or project directory")
 	}
@@ -129,11 +164,27 @@ func OpenCommand(file string, cmd *exec.Cmd) (*Session, error) {
 		return nil, err
 	}
 	s.in, s.out = in, bufio.NewReader(out)
-	if _, err := s.request("initialize", object{"processId": nil, "rootUri": uri(dir), "capabilities": object{}}); err != nil {
+	stop := context.AfterFunc(startupCtx, func() {
+		killProcessGroup(cmd)
+	})
+	_, err = s.request("initialize", object{"processId": nil, "rootUri": uri(dir), "capabilities": object{}})
+	if !stop() && startupCtx.Err() != nil {
+		s.Close()
+		return nil, startupCtx.Err()
+	}
+	if err != nil {
 		s.Close()
 		return nil, fmt.Errorf("initialize Lean server: %w: %s", err, s.Stderr())
 	}
-	if err := s.notify("initialized", object{}); err != nil {
+	stop = context.AfterFunc(startupCtx, func() {
+		killProcessGroup(cmd)
+	})
+	err = s.notify("initialized", object{})
+	if !stop() && startupCtx.Err() != nil {
+		s.Close()
+		return nil, startupCtx.Err()
+	}
+	if err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -177,8 +228,12 @@ func (s *Session) close() {
 	if !s.closed {
 		s.closed = true
 		killProcessGroup(s.cmd)
-		s.in.Close()
-		_ = s.cmd.Wait()
+		if s.in != nil {
+			_ = s.in.Close()
+		}
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Wait()
+		}
 	}
 }
 

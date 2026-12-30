@@ -74,3 +74,16 @@ func TestVersionAndClosedErrors(t *testing.T) {
 		t.Fatalf("closed session: %v", err)
 	}
 }
+
+func TestCloseIdempotent(t *testing.T) {
+	s := &Session{}
+	if err := s.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if _, err := s.Check(t.Context(), 1, "", nil); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("Check after Close = %v, want ErrSessionClosed", err)
+	}
+}

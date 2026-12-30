@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package proofstate
+package proofworker
 
 import (
 	"context"

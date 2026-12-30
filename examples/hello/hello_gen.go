@@ -5,14 +5,63 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
 	"github.com/tmc/golean"
+	"github.com/tmc/golean/compiler"
 	"github.com/tmc/golean/liblean"
 	"github.com/tmc/golean/toolchain"
 )
 
-// Bindings calls the initialized Lean module. Obtain it with Open.
+// GeneratedABIDigest identifies the Lean export signatures and layouts these bindings expect.
+const GeneratedABIDigest = "76b77e22942d984d79b025422a2906fb3f535e2003710f7f9e164a1f1d2bcbef"
+
+// GeneratedSignatureManifest describes the Lean exports and layouts expected by these bindings.
+var GeneratedSignatureManifest = SignatureManifest{
+	Root:      "Hello",
+	Release:   "v4.37.1",
+	Revision:  "6be762c4573d467cf3159beda61a8e74cc269a36",
+	ABIDigest: GeneratedABIDigest,
+	Exports: []ExportSignature{
+		{Decl: "Hello.add", Export: "hello_add", Params: []ParamSignature{
+			{Name: "a", Lean: "{\"kind\":\"const\",\"name\":\"UInt64\",\"args\":[],\"value\":\"\"}", IR: "u64"},
+			{Name: "b", Lean: "{\"kind\":\"const\",\"name\":\"UInt64\",\"args\":[],\"value\":\"\"}", IR: "u64"},
+		}, Ret: TypeSignature{Lean: "{\"kind\":\"const\",\"name\":\"UInt64\",\"args\":[],\"value\":\"\"}", IR: "u64"}},
+		{Decl: "Hello.even", Export: "hello_even", Params: []ParamSignature{
+			{Name: "n", Lean: "{\"kind\":\"const\",\"name\":\"UInt32\",\"args\":[],\"value\":\"\"}", IR: "u32"},
+		}, Ret: TypeSignature{Lean: "{\"kind\":\"const\",\"name\":\"Bool\",\"args\":[],\"value\":\"\"}", IR: "u8"}},
+		{Decl: "Hello.greet", Export: "hello_greet", Params: []ParamSignature{
+			{Name: "who", Lean: "{\"kind\":\"const\",\"name\":\"String\",\"args\":[],\"value\":\"\"}", IR: "object"},
+		}, Ret: TypeSignature{Lean: "{\"kind\":\"const\",\"name\":\"String\",\"args\":[],\"value\":\"\"}", IR: "object"}},
+		{Decl: "Hello.join", Export: "hello_join", Params: []ParamSignature{
+			{Name: "left", Lean: "{\"kind\":\"const\",\"name\":\"String\",\"args\":[],\"value\":\"\"}", IR: "object"},
+			{Name: "right", Lean: "{\"kind\":\"const\",\"name\":\"String\",\"args\":[],\"value\":\"\"}", IR: "object"},
+		}, Ret: TypeSignature{Lean: "{\"kind\":\"const\",\"name\":\"String\",\"args\":[],\"value\":\"\"}", IR: "object"}},
+	},
+	Types: []TypeLayout{},
+}
+
+// Bindings calls the initialized Lean module directly in process.
+// Obtain it with Open or OpenVerified.
+//
+// Direct calls cannot be canceled, a Lean panic (such as an out-of-bounds
+// array index) returns a default value without a Go error, and an internal
+// Lean panic aborts the process. Use OpenIsolated for cancellation and
+// panic detection.
 type Bindings struct {
 	// Add calls Hello.add.
 	Add func(a0 uint64, a1 uint64) (uint64, error)
@@ -22,6 +71,47 @@ type Bindings struct {
 	Greet func(a0 string) (string, error)
 	// Join calls Hello.join.
 	Join func(a0 string, a1 string) (string, error)
+}
+
+// IsolatedBindings calls the Lean module in an isolated worker process
+// started with LEAN_ABORT_ON_PANIC=1. Context cancellation kills the child
+// process group and returns ctx.Err(), and a Lean panic aborts the worker and
+// returns *lean.IsolatedCallError.
+type IsolatedBindings struct {
+	client *isolatedClient
+	// Add calls Hello.add in the isolated worker.
+	Add func(ctx context.Context, a0 uint64, a1 uint64) (uint64, error)
+	// Even calls Hello.even in the isolated worker.
+	Even func(ctx context.Context, a0 uint32) (bool, error)
+	// Greet calls Hello.greet in the isolated worker.
+	Greet func(ctx context.Context, a0 string) (string, error)
+	// Join calls Hello.join in the isolated worker.
+	Join func(ctx context.Context, a0 string, a1 string) (string, error)
+}
+
+// Close terminates the isolated worker process and releases resources.
+// Close is idempotent and safe to call concurrently.
+func (b *IsolatedBindings) Close() error {
+	if b == nil || b.client == nil {
+		return nil
+	}
+	return b.client.Close()
+}
+
+// VerifyLibrary checks that the shared library at libPath matches these
+// bindings' inspected Lean signatures, ABI digest, symbols, and .olean/.lean
+// freshness in projectDir without initializing the Lean runtime.
+func VerifyLibrary(ctx context.Context, libPath, projectDir string) error {
+	return verifyLibrary(ctx, libPath, projectDir)
+}
+
+// OpenVerified runs VerifyLibrary and, if all checks pass, loads and
+// initializes the Lean module once.
+func OpenVerified(ctx context.Context, libPath, projectDir string) (*Bindings, error) {
+	if err := VerifyLibrary(ctx, libPath, projectDir); err != nil {
+		return nil, err
+	}
+	return Open(ctx, libPath)
 }
 
 // Open loads the matching runtime and initializes the trusted module once.
@@ -44,10 +134,13 @@ func Open(ctx context.Context, path string) (*Bindings, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkLibraryABIDigest(lib); err != nil {
+		return nil, err
+	}
 	b := new(Bindings)
 	var callAdd func(uint64, uint64) uint64
 	if err := lib.Func(&callAdd, "hello_add"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrSignatureMismatch, err)
 	}
 	b.Add = func(a0 uint64, a1 uint64) (uint64, error) {
 		result := callAdd(a0, a1)
@@ -55,7 +148,7 @@ func Open(ctx context.Context, path string) (*Bindings, error) {
 	}
 	var callEven func(uint32) uint8
 	if err := lib.Func(&callEven, "hello_even"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrSignatureMismatch, err)
 	}
 	b.Even = func(a0 uint32) (bool, error) {
 		result := callEven(a0)
@@ -63,7 +156,7 @@ func Open(ctx context.Context, path string) (*Bindings, error) {
 	}
 	var callGreet func(lean.Object) lean.Object
 	if err := lib.Func(&callGreet, "hello_greet"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrSignatureMismatch, err)
 	}
 	b.Greet = func(a0 string) (string, error) {
 		v0, err := lean.NewString(a0)
@@ -71,12 +164,15 @@ func Open(ctx context.Context, path string) (*Bindings, error) {
 			return "", err
 		}
 		result := callGreet(v0)
+		if result == 0 {
+			return "", fmt.Errorf("unexpected null String result")
+		}
 		defer lean.Dec(result)
-		return lean.String(result), nil
+		return readString(result)
 	}
 	var callJoin func(lean.Object, lean.Object) lean.Object
 	if err := lib.Func(&callJoin, "hello_join"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrSignatureMismatch, err)
 	}
 	b.Join = func(a0 string, a1 string) (string, error) {
 		v0, err := lean.NewString(a0)
@@ -89,12 +185,1012 @@ func Open(ctx context.Context, path string) (*Bindings, error) {
 			return "", err
 		}
 		result := callJoin(v0, v1)
+		if result == 0 {
+			return "", fmt.Errorf("unexpected null String result")
+		}
 		defer lean.Dec(result)
-		return lean.String(result), nil
+		return readString(result)
 	}
-
 	if err := lean.Initialize(lean.Module{Library: lib, Name: "Hello"}); err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+// OpenIsolated starts a child worker process with LEAN_ABORT_ON_PANIC=1
+// and returns bindings that execute calls in that isolated process.
+func OpenIsolated(ctx context.Context, libPath string, opts ...IsolatedOption) (*IsolatedBindings, error) {
+	client, err := startIsolatedClient(ctx, libPath, opts...)
+	if err != nil {
+		return nil, err
+	}
+	ib := &IsolatedBindings{client: client}
+	ib.Add = func(ctx context.Context, a0 uint64, a1 uint64) (uint64, error) {
+		var rawArgs []json.RawMessage
+		ba0, err := json.Marshal(a0)
+		if err != nil {
+			return 0, err
+		}
+		rawArgs = append(rawArgs, ba0)
+		ba1, err := json.Marshal(a1)
+		if err != nil {
+			return 0, err
+		}
+		rawArgs = append(rawArgs, ba1)
+		resp, err := client.call(ctx, "hello_add", rawArgs)
+		if err != nil {
+			return 0, err
+		}
+		if !resp.OK {
+			switch resp.Kind {
+			case "io":
+				return 0, &lean.Error{Message: resp.Err}
+			default:
+				return 0, errors.New(resp.Err)
+			}
+		}
+		var wr uint64
+		if err := json.Unmarshal(resp.Result, &wr); err != nil {
+			return 0, err
+		}
+		return wr, error(nil)
+	}
+	ib.Even = func(ctx context.Context, a0 uint32) (bool, error) {
+		var rawArgs []json.RawMessage
+		ba0, err := json.Marshal(a0)
+		if err != nil {
+			return false, err
+		}
+		rawArgs = append(rawArgs, ba0)
+		resp, err := client.call(ctx, "hello_even", rawArgs)
+		if err != nil {
+			return false, err
+		}
+		if !resp.OK {
+			switch resp.Kind {
+			case "io":
+				return false, &lean.Error{Message: resp.Err}
+			default:
+				return false, errors.New(resp.Err)
+			}
+		}
+		var wr bool
+		if err := json.Unmarshal(resp.Result, &wr); err != nil {
+			return false, err
+		}
+		return wr, error(nil)
+	}
+	ib.Greet = func(ctx context.Context, a0 string) (string, error) {
+		var rawArgs []json.RawMessage
+		ba0, err := json.Marshal(a0)
+		if err != nil {
+			return "", err
+		}
+		rawArgs = append(rawArgs, ba0)
+		resp, err := client.call(ctx, "hello_greet", rawArgs)
+		if err != nil {
+			return "", err
+		}
+		if !resp.OK {
+			switch resp.Kind {
+			case "io":
+				return "", &lean.Error{Message: resp.Err}
+			default:
+				return "", errors.New(resp.Err)
+			}
+		}
+		var wr string
+		if err := json.Unmarshal(resp.Result, &wr); err != nil {
+			return "", err
+		}
+		return wr, error(nil)
+	}
+	ib.Join = func(ctx context.Context, a0 string, a1 string) (string, error) {
+		var rawArgs []json.RawMessage
+		ba0, err := json.Marshal(a0)
+		if err != nil {
+			return "", err
+		}
+		rawArgs = append(rawArgs, ba0)
+		ba1, err := json.Marshal(a1)
+		if err != nil {
+			return "", err
+		}
+		rawArgs = append(rawArgs, ba1)
+		resp, err := client.call(ctx, "hello_join", rawArgs)
+		if err != nil {
+			return "", err
+		}
+		if !resp.OK {
+			switch resp.Kind {
+			case "io":
+				return "", &lean.Error{Message: resp.Err}
+			default:
+				return "", errors.New(resp.Err)
+			}
+		}
+		var wr string
+		if err := json.Unmarshal(resp.Result, &wr); err != nil {
+			return "", err
+		}
+		return wr, error(nil)
+	}
+	return ib, nil
+}
+
+// ServeIsolatedIfRequested checks whether this process was launched by
+// OpenIsolated as a worker process and, if so, serves requests on stdio until
+// EOF or error. Call it explicitly from main() or TestMain(m), never from init().
+func ServeIsolatedIfRequested() bool {
+	if os.Getenv("GOLEAN_ISOLATED_DEPTH") == "" || !slices.Contains(os.Args[1:], "-golean-isolated-worker") {
+		return false
+	}
+	libPath := os.Getenv("GOLEAN_ISOLATED_LIB")
+	if err := ServeIsolated(context.Background(), libPath, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	return true
+}
+
+// ServeIsolated opens libPath and serves isolated call requests on in/out.
+func ServeIsolated(ctx context.Context, libPath string, in io.Reader, out io.Writer) error {
+	nonce := os.Getenv("GOLEAN_ISOLATED_NONCE")
+	writeHello := func(err error) {
+		h := isolatedHello{
+			GoleanIsolated: true,
+			Nonce:          nonce,
+			Digest:         GeneratedABIDigest,
+		}
+		if err != nil {
+			h.Error = err.Error()
+			h.SignatureMismatch = errors.Is(err, ErrSignatureMismatch)
+		}
+		b, _ := json.Marshal(h)
+		_, _ = out.Write(append(b, '\n'))
+	}
+	if want := os.Getenv("GOLEAN_ISOLATED_DIGEST"); want != "" && want != GeneratedABIDigest {
+		err := fmt.Errorf("%w: worker ABI digest %q does not match requested %q", ErrSignatureMismatch, GeneratedABIDigest, want)
+		writeHello(err)
+		return err
+	}
+	b, err := Open(ctx, libPath)
+	if err != nil {
+		writeHello(err)
+		return err
+	}
+	writeHello(nil)
+
+	r := bufio.NewReader(in)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			var req isolatedReq
+			if jerr := json.Unmarshal(line, &req); jerr != nil {
+				return jerr
+			}
+			resp := dispatchIsolated(b, req)
+			rb, jerr := json.Marshal(resp)
+			if jerr != nil {
+				return jerr
+			}
+			if _, werr := out.Write(append(rb, '\n')); werr != nil {
+				return werr
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func dispatchIsolated(b *Bindings, req isolatedReq) isolatedResp {
+	resp := isolatedResp{ID: req.ID}
+	switch req.Op {
+	case "hello_add":
+		if len(req.Args) != 2 {
+			resp.Err = fmt.Sprintf("expected 2 args, got %d", len(req.Args))
+			return resp
+		}
+		var wa0 uint64
+		if err := json.Unmarshal(req.Args[0], &wa0); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a0, err := wa0, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		var wa1 uint64
+		if err := json.Unmarshal(req.Args[1], &wa1); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a1, err := wa1, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		res, err := b.Add(a0, a1)
+		if err != nil {
+			var leanErr *lean.Error
+			if errors.As(err, &leanErr) {
+				resp.Kind = "io"
+				resp.Err = leanErr.Message
+				return resp
+			}
+			resp.Kind = "except"
+			resp.Err = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Result, _ = json.Marshal(res)
+		return resp
+	case "hello_even":
+		if len(req.Args) != 1 {
+			resp.Err = fmt.Sprintf("expected 1 args, got %d", len(req.Args))
+			return resp
+		}
+		var wa0 uint32
+		if err := json.Unmarshal(req.Args[0], &wa0); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a0, err := wa0, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		res, err := b.Even(a0)
+		if err != nil {
+			var leanErr *lean.Error
+			if errors.As(err, &leanErr) {
+				resp.Kind = "io"
+				resp.Err = leanErr.Message
+				return resp
+			}
+			resp.Kind = "except"
+			resp.Err = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Result, _ = json.Marshal(res)
+		return resp
+	case "hello_greet":
+		if len(req.Args) != 1 {
+			resp.Err = fmt.Sprintf("expected 1 args, got %d", len(req.Args))
+			return resp
+		}
+		var wa0 string
+		if err := json.Unmarshal(req.Args[0], &wa0); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a0, err := wa0, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		res, err := b.Greet(a0)
+		if err != nil {
+			var leanErr *lean.Error
+			if errors.As(err, &leanErr) {
+				resp.Kind = "io"
+				resp.Err = leanErr.Message
+				return resp
+			}
+			resp.Kind = "except"
+			resp.Err = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Result, _ = json.Marshal(res)
+		return resp
+	case "hello_join":
+		if len(req.Args) != 2 {
+			resp.Err = fmt.Sprintf("expected 2 args, got %d", len(req.Args))
+			return resp
+		}
+		var wa0 string
+		if err := json.Unmarshal(req.Args[0], &wa0); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a0, err := wa0, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		var wa1 string
+		if err := json.Unmarshal(req.Args[1], &wa1); err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		a1, err := wa1, error(nil)
+		if err != nil {
+			resp.Err = err.Error()
+			return resp
+		}
+		res, err := b.Join(a0, a1)
+		if err != nil {
+			var leanErr *lean.Error
+			if errors.As(err, &leanErr) {
+				resp.Kind = "io"
+				resp.Err = leanErr.Message
+				return resp
+			}
+			resp.Kind = "except"
+			resp.Err = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Result, _ = json.Marshal(res)
+		return resp
+	default:
+		resp.Err = fmt.Sprintf("unknown isolated operation %q", req.Op)
+		return resp
+	}
+}
+
+var (
+	// ErrSignatureMismatch reports that a Lean shared library's symbols, ABI
+	// digest, or inspected signatures do not match the generated Go bindings.
+	ErrSignatureMismatch = lean.ErrSignatureMismatch
+	// ErrStaleLibrary reports that a Lean shared library is older than its
+	// project's sources or built .olean files.
+	ErrStaleLibrary = lean.ErrStaleLibrary
+)
+
+// SignatureManifest describes the Lean exports and ABI layouts expected by
+// these generated bindings.
+type SignatureManifest struct {
+	Root      string
+	Release   string
+	Revision  string
+	ABIDigest string
+	Exports   []ExportSignature
+	Types     []TypeLayout
+}
+
+// ExportSignature describes one @[export] function signature and IR ABI.
+type ExportSignature struct {
+	Decl   string
+	Export string
+	Params []ParamSignature
+	Ret    TypeSignature
+}
+
+// ParamSignature describes one parameter's Lean and IR types.
+type ParamSignature struct {
+	Name string
+	Lean string
+	IR   string
+}
+
+// TypeSignature describes a Lean type and its compiler IR type.
+type TypeSignature struct {
+	Lean string
+	IR   string
+}
+
+// TypeLayout describes a local Lean inductive/structure layout expected by the ABI.
+type TypeLayout struct {
+	Name      string
+	IR        string
+	Structure bool
+	Params    int
+	Indices   int
+	Recursive bool
+	Trivial   *int
+	Ctors     []CtorLayout
+}
+
+// CtorLayout describes one constructor's storage layout.
+type CtorLayout struct {
+	Name   string
+	Cidx   int
+	Size   int
+	USize  int
+	SSize  int
+	Fields []FieldLayout
+}
+
+// FieldLayout describes one constructor field's Lean type and storage slot.
+type FieldLayout struct {
+	Name       string
+	Lean       string
+	LayoutKind string
+	Index      int
+	Size       int
+	Offset     int
+	IR         string
+}
+
+func canonicalLeanType(t compiler.LeanType) string {
+	b, _ := json.Marshal(t)
+	return string(b)
+}
+
+func verifyLibrary(ctx context.Context, libPath, projectDir string) error {
+	if liblean.HeaderCommit != GeneratedSignatureManifest.Revision {
+		return fmt.Errorf("%w: liblean revision %s does not match bindings %s", ErrSignatureMismatch, liblean.HeaderCommit, GeneratedSignatureManifest.Revision)
+	}
+	libInfo, err := os.Stat(libPath)
+	if err != nil {
+		return err
+	}
+	tc, err := toolchain.Project(ctx, projectDir)
+	if err != nil {
+		return err
+	}
+	if tc.Profile.Release != GeneratedSignatureManifest.Release || tc.Profile.Revision != GeneratedSignatureManifest.Revision {
+		return fmt.Errorf("%w: project toolchain (%s, %s) does not match bindings (%s, %s)",
+			ErrSignatureMismatch, tc.Profile.Release, tc.Profile.Revision, GeneratedSignatureManifest.Release, GeneratedSignatureManifest.Revision)
+	}
+	rec, err := compiler.Inspect(ctx, tc, projectDir, GeneratedSignatureManifest.Root)
+	if err != nil {
+		return err
+	}
+	d, err := rec.Decode()
+	if err != nil {
+		return err
+	}
+	if err := verifyDescription(d); err != nil {
+		return err
+	}
+	if err := verifyFreshness(libPath, libInfo, projectDir, d.Modules); err != nil {
+		return err
+	}
+	if err := lean.Load(tc.RuntimePath()); err != nil {
+		return err
+	}
+	lib, err := lean.Open(libPath)
+	if err != nil {
+		return err
+	}
+	if err := checkLibraryABIDigest(lib); err != nil {
+		return err
+	}
+	var initFn func(uint8) lean.Object
+	initSym := "initialize_" + strings.ReplaceAll(GeneratedSignatureManifest.Root, ".", "_")
+	if err := lib.Func(&initFn, initSym); err != nil {
+		return fmt.Errorf("%w: missing initializer %s: %v", ErrSignatureMismatch, initSym, err)
+	}
+	for _, exp := range GeneratedSignatureManifest.Exports {
+		var fn func()
+		if err := lib.Func(&fn, exp.Export); err != nil {
+			return fmt.Errorf("%w: missing export symbol %s: %v", ErrSignatureMismatch, exp.Export, err)
+		}
+	}
+	return nil
+}
+
+func checkLibraryABIDigest(lib *lean.Library) error {
+	var abiFn func() string
+	sym := "_golean_abi_" + strings.ReplaceAll(GeneratedSignatureManifest.Root, ".", "_")
+	if err := lib.Func(&abiFn, sym); err == nil {
+		if got := abiFn(); got != GeneratedABIDigest {
+			return fmt.Errorf("%w: library ABI digest %q does not match bindings %q", ErrSignatureMismatch, got, GeneratedABIDigest)
+		}
+	}
+	return nil
+}
+
+func verifyDescription(d *compiler.Description) error {
+	m := GeneratedSignatureManifest
+	if d.Root != m.Root {
+		return fmt.Errorf("%w: root module %q does not match %q", ErrSignatureMismatch, d.Root, m.Root)
+	}
+	decls := make(map[string]compiler.Decl, len(d.Decls))
+	for _, x := range d.Decls {
+		decls[x.Name] = x
+	}
+	policy := make(map[string]string, len(d.Policy))
+	for _, p := range d.Policy {
+		policy[p.Decl] = p.Reason
+	}
+	var rootExports []compiler.Export
+	for _, x := range d.Exports {
+		if x.Module == d.Root {
+			rootExports = append(rootExports, x)
+		}
+	}
+	if len(rootExports) != len(m.Exports) {
+		return fmt.Errorf("%w: module %s has %d exports, bindings expect %d", ErrSignatureMismatch, d.Root, len(rootExports), len(m.Exports))
+	}
+	for i, want := range m.Exports {
+		got := rootExports[i]
+		if got.Decl != want.Decl || got.Export != want.Export {
+			return fmt.Errorf("%w: export %d is (%s, %s), bindings expect (%s, %s)", ErrSignatureMismatch, i, got.Decl, got.Export, want.Decl, want.Export)
+		}
+		if reason, blocked := policy[got.Decl]; blocked {
+			return fmt.Errorf("%w: export %s has policy restriction: %s", ErrSignatureMismatch, got.Decl, reason)
+		}
+		ir, ok := decls[got.Decl]
+		if !ok || ir.Extern || len(ir.Params) != len(got.Params) {
+			return fmt.Errorf("%w: export %s missing IR or arity mismatch", ErrSignatureMismatch, got.Decl)
+		}
+		if len(got.Params) != len(want.Params) {
+			return fmt.Errorf("%w: export %s has %d params, bindings expect %d", ErrSignatureMismatch, got.Decl, len(got.Params), len(want.Params))
+		}
+		for j, wp := range want.Params {
+			gp := got.Params[j]
+			if gp.Name != wp.Name || canonicalLeanType(gp.Type) != wp.Lean || ir.Params[j].Ty != wp.IR {
+				return fmt.Errorf("%w: export %s param %d changed", ErrSignatureMismatch, got.Decl, j)
+			}
+		}
+		if canonicalLeanType(got.Ret) != want.Ret.Lean || ir.Type != want.Ret.IR {
+			return fmt.Errorf("%w: export %s result type changed", ErrSignatureMismatch, got.Decl)
+		}
+	}
+	typesByName := make(map[string]compiler.TypeDef, len(d.Types))
+	for _, td := range d.Types {
+		if _, dup := typesByName[td.Name]; dup {
+			return fmt.Errorf("%w: duplicate type %s", ErrSignatureMismatch, td.Name)
+		}
+		typesByName[td.Name] = td
+	}
+	for _, wt := range m.Types {
+		gt, ok := typesByName[wt.Name]
+		if !ok {
+			return fmt.Errorf("%w: missing type %s", ErrSignatureMismatch, wt.Name)
+		}
+		if gt.IR != wt.IR || gt.Structure != wt.Structure || gt.Params != wt.Params || gt.Indices != wt.Indices || gt.Recursive != wt.Recursive {
+			return fmt.Errorf("%w: type %s header layout changed", ErrSignatureMismatch, wt.Name)
+		}
+		if (gt.Trivial == nil) != (wt.Trivial == nil) || (gt.Trivial != nil && *gt.Trivial != *wt.Trivial) {
+			return fmt.Errorf("%w: type %s trivial layout changed", ErrSignatureMismatch, wt.Name)
+		}
+		if len(gt.Ctors) != len(wt.Ctors) {
+			return fmt.Errorf("%w: type %s constructor count changed", ErrSignatureMismatch, wt.Name)
+		}
+		for ci, wc := range wt.Ctors {
+			gc := gt.Ctors[ci]
+			if gc.Name != wc.Name || gc.Ctor.Cidx != wc.Cidx || gc.Ctor.Size != wc.Size || gc.Ctor.USize != wc.USize || gc.Ctor.SSize != wc.SSize || len(gc.Fields) != len(wc.Fields) {
+				return fmt.Errorf("%w: type %s constructor %s layout changed", ErrSignatureMismatch, wt.Name, wc.Name)
+			}
+			for fi, wf := range wc.Fields {
+				gf := gc.Fields[fi]
+				if gf.Name != wf.Name || canonicalLeanType(gf.Type) != wf.Lean || gf.Layout.Kind != wf.LayoutKind || gf.Layout.Index != wf.Index || gf.Layout.Size != wf.Size || gf.Layout.Offset != wf.Offset || gf.Layout.Type != wf.IR {
+					return fmt.Errorf("%w: type %s.%s field %s layout changed", ErrSignatureMismatch, wt.Name, wc.Name, wf.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func verifyFreshness(libPath string, libInfo os.FileInfo, projectDir string, modules []string) error {
+	libTime := libInfo.ModTime()
+	for _, mod := range modules {
+		rel := filepath.FromSlash(strings.ReplaceAll(mod, ".", "/"))
+		oleanPath := filepath.Join(projectDir, ".lake", "build", "lib", "lean", rel+".olean")
+		oleanInfo, err := os.Stat(oleanPath)
+		if err != nil {
+			return fmt.Errorf("%w: missing built module %s: %v", ErrStaleLibrary, oleanPath, err)
+		}
+		if oleanInfo.ModTime().After(libTime) {
+			return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, oleanPath, libPath)
+		}
+		srcPath := filepath.Join(projectDir, rel+".lean")
+		if srcInfo, err := os.Stat(srcPath); err == nil {
+			if srcInfo.ModTime().After(oleanInfo.ModTime()) {
+				return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, srcPath, oleanPath)
+			}
+			if srcInfo.ModTime().After(libTime) {
+				return fmt.Errorf("%w: %s is newer than %s", ErrStaleLibrary, srcPath, libPath)
+			}
+		}
+	}
+	return nil
+}
+
+type isolatedConfig struct {
+	workerBinary string
+	workerCmd    func(context.Context) *exec.Cmd
+}
+
+// IsolatedOption configures OpenIsolated.
+type IsolatedOption func(*isolatedConfig)
+
+// WithWorkerBinary selects an executable to launch as the isolated worker
+// instead of re-executing the current process.
+func WithWorkerBinary(path string) IsolatedOption {
+	return func(c *isolatedConfig) { c.workerBinary = path }
+}
+
+// WithWorkerCommand supplies a custom command builder for the isolated worker.
+func WithWorkerCommand(fn func(context.Context) *exec.Cmd) IsolatedOption {
+	return func(c *isolatedConfig) { c.workerCmd = fn }
+}
+
+type cappedBuffer struct {
+	mu    sync.Mutex
+	buf   strings.Builder
+	limit int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.limit - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type isolatedLine struct {
+	line []byte
+	err  error
+}
+
+type isolatedHello struct {
+	GoleanIsolated    bool   `json:"golean_isolated"`
+	Nonce             string `json:"nonce"`
+	Digest            string `json:"digest"`
+	Error             string `json:"error,omitempty"`
+	SignatureMismatch bool   `json:"signature_mismatch,omitempty"`
+}
+
+type isolatedReq struct {
+	ID   uint64            `json:"id"`
+	Op   string            `json:"op"`
+	Args []json.RawMessage `json:"args,omitempty"`
+}
+
+type isolatedResp struct {
+	ID        uint64          `json:"id"`
+	OK        bool            `json:"ok"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	Err       string          `json:"err,omitempty"`
+	ExceptVal json.RawMessage `json:"except_val,omitempty"`
+}
+
+type isolatedClient struct {
+	mu           sync.Mutex
+	cmd          *exec.Cmd
+	workerCancel context.CancelFunc
+	stdin        io.WriteCloser
+	lines        chan isolatedLine
+	stderr       *cappedBuffer
+	waitOnce     sync.Once
+	waitErr      error
+	exitCode     int
+	closed       bool
+	deadErr      error
+	seq          uint64
+}
+
+func startIsolatedClient(ctx context.Context, libPath string, opts ...IsolatedOption) (*isolatedClient, error) {
+	if os.Getenv("GOLEAN_ISOLATED_DEPTH") != "" {
+		return nil, errors.New("golean: refusing recursive isolated worker spawn")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var cfg isolatedConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	var cmd *exec.Cmd
+	switch {
+	case cfg.workerCmd != nil:
+		cmd = cfg.workerCmd(workerCtx)
+		if cmd == nil || cmd.Path == "" {
+			workerCancel()
+			return nil, errors.New("golean: isolated worker command builder returned nil or empty command")
+		}
+	case cfg.workerBinary != "":
+		cmd = exec.CommandContext(workerCtx, cfg.workerBinary, "-golean-isolated-worker")
+	default:
+		exe, err := os.Executable()
+		if err != nil {
+			workerCancel()
+			return nil, fmt.Errorf("golean: resolve executable for isolated worker: %w", err)
+		}
+		cmd = exec.CommandContext(workerCtx, exe, "-golean-isolated-worker")
+	}
+	nonce := rand.Text()
+	baseEnv := cmd.Env
+	if baseEnv == nil {
+		baseEnv = os.Environ()
+	}
+	filtered := make([]string, 0, len(baseEnv)+5)
+	for _, kv := range baseEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "LEAN_ABORT_ON_PANIC", "GOLEAN_ISOLATED_DEPTH", "GOLEAN_ISOLATED_NONCE", "GOLEAN_ISOLATED_LIB", "GOLEAN_ISOLATED_DIGEST":
+			continue
+		}
+		filtered = append(filtered, kv)
+	}
+	cmd.Env = append(filtered,
+		"LEAN_ABORT_ON_PANIC=1",
+		"GOLEAN_ISOLATED_DEPTH=1",
+		"GOLEAN_ISOLATED_NONCE="+nonce,
+		"GOLEAN_ISOLATED_LIB="+libPath,
+		"GOLEAN_ISOLATED_DIGEST="+GeneratedABIDigest,
+	)
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	} else {
+		attr := *cmd.SysProcAttr
+		attr.Setpgid = true
+		cmd.SysProcAttr = &attr
+	}
+	cmd.WaitDelay = time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		workerCancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		workerCancel()
+		return nil, err
+	}
+	stderr := &cappedBuffer{limit: 64 << 10}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		workerCancel()
+		return nil, err
+	}
+	lines := make(chan isolatedLine, 1)
+	go func() {
+		defer close(lines)
+		r := bufio.NewReader(stdout)
+		for {
+			line, err := r.ReadBytes('\n')
+			if len(line) > 0 {
+				lines <- isolatedLine{line: line}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					lines <- isolatedLine{err: err}
+				}
+				return
+			}
+		}
+	}()
+	c := &isolatedClient{
+		cmd:          cmd,
+		workerCancel: workerCancel,
+		stdin:        stdin,
+		lines:        lines,
+		stderr:       stderr,
+	}
+	select {
+	case <-ctx.Done():
+		c.killAndWait()
+		return nil, ctx.Err()
+	case lr, ok := <-lines:
+		if !ok || lr.err != nil {
+			werr, code := c.killAndWait()
+			return nil, fmt.Errorf("golean: isolated worker handshake failed (exit %d): %v: %s", code, werr, strings.TrimSpace(stderr.String()))
+		}
+		var hello isolatedHello
+		if err := json.Unmarshal(lr.line, &hello); err != nil || !hello.GoleanIsolated || hello.Nonce != nonce {
+			c.killAndWait()
+			return nil, fmt.Errorf("golean: isolated worker failed handshake (binary may not call ServeIsolatedIfRequested): %q", strings.TrimSpace(string(lr.line)))
+		}
+		if hello.Error != "" {
+			c.killAndWait()
+			if hello.SignatureMismatch {
+				return nil, fmt.Errorf("%w: %s", ErrSignatureMismatch, hello.Error)
+			}
+			return nil, errors.New(hello.Error)
+		}
+		if hello.Digest != GeneratedABIDigest {
+			c.killAndWait()
+			return nil, fmt.Errorf("%w: isolated worker ABI digest %q does not match %q", ErrSignatureMismatch, hello.Digest, GeneratedABIDigest)
+		}
+	}
+	return c, nil
+}
+
+func (c *isolatedClient) wait() (error, int) {
+	c.waitOnce.Do(func() {
+		c.waitErr = c.cmd.Wait()
+		if c.cmd.ProcessState != nil {
+			c.exitCode = c.cmd.ProcessState.ExitCode()
+		} else {
+			c.exitCode = -1
+		}
+		c.workerCancel()
+	})
+	return c.waitErr, c.exitCode
+}
+
+func (c *isolatedClient) killAndWait() (error, int) {
+	_ = c.stdin.Close()
+	c.waitOnce.Do(func() {
+		if c.cmd.Process != nil {
+			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		}
+		c.waitErr = c.cmd.Wait()
+		if c.cmd.ProcessState != nil {
+			c.exitCode = c.cmd.ProcessState.ExitCode()
+		} else {
+			c.exitCode = -1
+		}
+		c.workerCancel()
+	})
+	return c.waitErr, c.exitCode
+}
+
+func (c *isolatedClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	c.killAndWait()
+	return nil
+}
+
+func (c *isolatedClient) call(ctx context.Context, op string, rawArgs []json.RawMessage) (*isolatedResp, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("golean: isolated bindings closed")
+	}
+	if c.deadErr != nil {
+		return nil, c.deadErr
+	}
+	c.seq++
+	req := isolatedReq{ID: c.seq, Op: op, Args: rawArgs}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	payload = append(payload, '\n')
+	if _, err := c.stdin.Write(payload); err != nil {
+		werr, code := c.killAndWait()
+		c.deadErr = &lean.IsolatedCallError{Symbol: op, ExitCode: code, Stderr: c.stderr.String(), Err: werr}
+		return nil, c.deadErr
+	}
+	select {
+	case <-ctx.Done():
+		c.killAndWait()
+		c.deadErr = ctx.Err()
+		return nil, ctx.Err()
+	case lr, ok := <-c.lines:
+		if !ok || lr.err != nil {
+			werr, code := c.wait()
+			if werr == nil && lr.err != nil {
+				werr = lr.err
+			}
+			c.deadErr = &lean.IsolatedCallError{Symbol: op, ExitCode: code, Stderr: c.stderr.String(), Err: werr}
+			return nil, c.deadErr
+		}
+		var resp isolatedResp
+		if err := json.Unmarshal(lr.line, &resp); err != nil {
+			c.killAndWait()
+			c.deadErr = fmt.Errorf("golean: decode isolated response for %s: %w", op, err)
+			return nil, c.deadErr
+		}
+		return &resp, nil
+	}
+}
+
+const (
+	maxCodecDepth = 4096
+	maxListLength = 1 << 20
+)
+
+func readUInt8(o lean.Object) (uint8, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xff {
+		return 0, fmt.Errorf("unexpected boxed UInt8 layout")
+	}
+	return uint8(lean.Unbox(o)), nil
+}
+
+func readUInt16(o lean.Object) (uint16, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffff {
+		return 0, fmt.Errorf("unexpected boxed UInt16 layout")
+	}
+	return uint16(lean.Unbox(o)), nil
+}
+
+func readUInt32(o lean.Object) (uint32, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffffffff {
+		return 0, fmt.Errorf("unexpected boxed UInt32 layout")
+	}
+	return uint32(lean.Unbox(o)), nil
+}
+
+func readUInt64(o lean.Object) (uint64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed UInt64 layout")
+	}
+	return liblean.UnboxUint64(o), nil
+}
+
+func readInt8(o lean.Object) (int8, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xff {
+		return 0, fmt.Errorf("unexpected boxed Int8 layout")
+	}
+	return lean.UnboxInt8(o), nil
+}
+
+func readInt16(o lean.Object) (int16, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffff {
+		return 0, fmt.Errorf("unexpected boxed Int16 layout")
+	}
+	return lean.UnboxInt16(o), nil
+}
+
+func readInt32(o lean.Object) (int32, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 0xffffffff {
+		return 0, fmt.Errorf("unexpected boxed Int32 layout")
+	}
+	return lean.UnboxInt32(o), nil
+}
+
+func readInt64(o lean.Object) (int64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Int64 layout")
+	}
+	return lean.UnboxInt64(o), nil
+}
+
+func readBool(o lean.Object) (bool, error) {
+	if o == 0 || !lean.IsScalar(o) || lean.Unbox(o) > 1 {
+		return false, fmt.Errorf("unexpected boxed Bool layout")
+	}
+	return lean.Unbox(o) != 0, nil
+}
+
+func readFloat(o lean.Object) (float64, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Float layout")
+	}
+	return lean.UnboxFloat(o), nil
+}
+
+func readFloat32(o lean.Object) (float32, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != 0 || liblean.CtorNumObjs(o) != 0 {
+		return 0, fmt.Errorf("unexpected boxed Float32 layout")
+	}
+	return lean.UnboxFloat32(o), nil
+}
+
+func readString(o lean.Object) (string, error) {
+	if o == 0 || lean.IsScalar(o) || lean.Tag(o) != lean.TagString {
+		return "", fmt.Errorf("unexpected Lean String layout")
+	}
+	return lean.String(o), nil
+}
+
+func readUnit(o lean.Object) (struct{}, error) {
+	if o != lean.Box(0) {
+		return struct{}{}, fmt.Errorf("unexpected Lean Unit layout")
+	}
+	return struct{}{}, nil
 }

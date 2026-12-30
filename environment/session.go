@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,9 @@ var ErrSessionClosed = errors.New("environment session is closed")
 // The next request can reuse the worker.
 var ErrQuery = errors.New("query")
 
+// ErrInputsChanged indicates project build inputs changed during a session operation.
+var ErrInputsChanged = errors.New("project inputs changed")
+
 // Session reuses a Lean worker and one imported environment. Switching
 // modules or rebuilding project-local inputs starts a new worker. Reopen
 // after changing external dependencies, linked directories or native plugins.
@@ -37,6 +41,7 @@ type Session struct {
 	digest       [32]byte
 	cmd          *exec.Cmd
 	in           io.WriteCloser
+	outFile      *os.File
 	out          *bufio.Reader
 	stderr       stderrBuffer
 	tmpDir       string
@@ -110,18 +115,23 @@ func (s *Session) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	out, err := cmd.StdoutPipe()
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		in.Close()
 		return err
 	}
+	cmd.Stdout = pw
 	if err := cmd.Start(); err != nil {
 		in.Close()
+		pr.Close()
+		pw.Close()
 		return err
 	}
+	_ = pw.Close()
 	s.cmd = cmd
 	s.in = in
-	s.out = bufio.NewReaderSize(out, 64<<10)
+	s.outFile = pr
+	s.out = bufio.NewReaderSize(pr, 64<<10)
 
 	return nil
 }
@@ -160,7 +170,11 @@ func (s *Session) stop() {
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Wait()
 	}
+	if s.outFile != nil {
+		_ = s.outFile.Close()
+	}
 	s.in = nil
+	s.outFile = nil
 	s.out = nil
 	s.cmd = nil
 }
@@ -296,6 +310,9 @@ func (s *Session) call(ctx context.Context, req serveRequest, out any) error {
 	}
 	if err := finishQuery(ctx, s.tc, s.root, req.Module, digest, out); err != nil {
 		s.closeLocked()
+		if strings.Contains(err.Error(), "project inputs changed") {
+			return fmt.Errorf("%w: %v", ErrInputsChanged, err)
+		}
 		return err
 	}
 	return queryErr
@@ -354,6 +371,23 @@ func (s *Session) exchange(ctx context.Context, req serveRequest, out any) error
 
 	select {
 	case <-ctx.Done():
+		if s.in != nil {
+			_ = s.in.Close()
+			s.in = nil
+		}
+		killProcessGroup(s.cmd)
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Wait()
+		}
+		if s.outFile != nil {
+			select {
+			case <-ch:
+			case <-time.After(time.Second):
+				_ = s.outFile.Close()
+				s.outFile = nil
+				<-ch
+			}
+		}
 		s.closeLocked()
 		return ctx.Err()
 	case r := <-ch:
