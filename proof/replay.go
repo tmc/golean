@@ -220,23 +220,39 @@ func ReplayScript(ctx context.Context, dir string, opts OpenOptions, headerSrc, 
 	}
 	defer sess.Close()
 
+	return sess.replay(ctx, headerSrc, stmt, script, policy)
+}
+
+// Prove checks a tactic script against stmt in the root environment and
+// independently verifies the completed proof with [Session.VerifyReplay].
+// Supply the tactics without a leading by. To screen candidates without
+// starting a fresh Lean process for each one, use [Env.CheckProofs].
+func (s *Session) Prove(ctx context.Context, stmt, tactics string, policy AxiomPolicy) (ReplayEvidence, error) {
+	return s.replay(ctx, "", stmt, []string{tactics}, policy)
+}
+
+func (sess *Session) replay(ctx context.Context, headerSrc, stmt string, script []string, policy AxiomPolicy) (ReplayEvidence, error) {
 	st, err := sess.Root().StartTheorem(ctx, headerSrc, stmt)
 	if err != nil {
 		return ReplayEvidence{}, err
 	}
+	ids := []StateID{st.ID}
+	defer func() { sess.ReleaseState(context.WithoutCancel(ctx), ids...) }()
 	curID := st.ID
 	for i, tac := range script {
-		step, err := sess.Try(ctx, curID, tac, opts.Budget)
+		step, err := sess.Try(ctx, curID, tac, Budget{})
 		if err != nil {
 			return ReplayEvidence{}, fmt.Errorf("replay step %d (%q): %w", i, tac, err)
 		}
 		if !step.OK || step.State == nil {
+			binding := sess.Binding()
 			return ReplayEvidence{
 				Verified: false,
-				Script:   renderReplayScript(sess.Binding().Modules, opts.Options, headerSrc, stmt, script),
+				Script:   renderReplayScript(binding.Modules, binding.Options, headerSrc, stmt, script),
 			}, fmt.Errorf("replay step %d (%q) failed (%s): %w", i, tac, step.Error, ErrRejected)
 		}
 		curID = step.State.ID
+		ids = append(ids, curID)
 	}
 	return sess.VerifyReplay(ctx, curID, policy)
 }

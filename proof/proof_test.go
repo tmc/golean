@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-func buildProofFixture(t *testing.T, release string) (string, toolchain.Toolchain) {
+func buildProofFixture(t testing.TB, release string) (string, toolchain.Toolchain) {
 	t.Helper()
 	if os.Getenv("GOLEAN_TEST_RELEASE") != release {
 		t.Skip("set GOLEAN_TEST_RELEASE=" + release)

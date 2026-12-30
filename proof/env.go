@@ -2,6 +2,7 @@ package proof
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -573,24 +574,84 @@ func (e *Env) Elaborate(ctx context.Context, propSrc string) (*ElaboratedProp, e
 	}, nil
 }
 
+// ProofRequest pairs a proposition elaborated in the receiving environment
+// with a tactic script (without the leading by).
+type ProofRequest struct {
+	Prop  *ElaboratedProp
+	Proof string
+}
+
+// ProofCheck contains the result and error that CheckProof would return for
+// one request. A rejected proof may still have diagnostics in Result.
+type ProofCheck struct {
+	Result *ProofResult
+	Err    error
+}
+
+// CheckProofs checks requests in order against the same environment. It
+// checks project inputs before and after the batch. No results are returned
+// on input changes, invalid handles, cancellation or worker failure.
+// Proof rejections are reported individually. Each request has the session's
+// normal budget. Use a context deadline to bound the whole batch.
+//
+// Like CheckProof, this does not run a fresh replay. Use [Session.VerifyReplay]
+// for a completed tactic state that needs independent replay.
+func (e *Env) CheckProofs(ctx context.Context, requests []ProofRequest, policy AxiomPolicy) ([]ProofCheck, error) {
+	s, wid, err := e.lockAndCheck(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+	return s.checkBatchLocked(ctx, requests, func(req ProofRequest) (*ProofResult, error) {
+		return e.checkProofLocked(ctx, wid, req.Prop, req.Proof, policy)
+	})
+}
+
+func (s *Session) checkBatchLocked(ctx context.Context, requests []ProofRequest, check func(ProofRequest) (*ProofResult, error)) ([]ProofCheck, error) {
+	results := make([]ProofCheck, len(requests))
+	for i, req := range requests {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result, err := check(req)
+		if err != nil && !errors.Is(err, ErrRejected) && !errors.Is(err, ErrNotComplete) && !errors.Is(err, ErrHasSorry) && !errors.Is(err, ErrPolicyViolation) {
+			return nil, fmt.Errorf("proof %d: %w", i, err)
+		}
+		results[i] = ProofCheck{Result: result, Err: err}
+	}
+	if err := s.checkFreshnessLocked(ctx); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
 // CheckProof elaborates `by <proofSrc>` against prop in e without mutating e,
 // kernel-checks the proof term, and enforces policy (unconditionally rejecting
 // sorryAx).
 func (e *Env) CheckProof(ctx context.Context, prop *ElaboratedProp, proofSrc string, policy AxiomPolicy) (*ProofResult, error) {
+	s, wid, err := e.lockAndCheck(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+	return e.checkProofLocked(ctx, wid, prop, proofSrc, policy)
+}
+
+func (e *Env) checkProofLocked(ctx context.Context, wid uint64, prop *ElaboratedProp, proofSrc string, policy AxiomPolicy) (*ProofResult, error) {
+	s := e.session
 	if prop == nil {
 		return nil, fmt.Errorf("nil elaborated proposition: %w", ErrRejected)
 	}
 	if strings.TrimSpace(proofSrc) == "" {
 		return &ProofResult{StatementID: prop.StatementID}, fmt.Errorf("empty proof script: %w", ErrRejected)
 	}
-	s, wid, err := e.lockAndCheck(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer s.mu.Unlock()
-
 	if prop.session == nil || prop.session != s || prop.gen != s.gen || prop.env != e {
 		return nil, ErrStaleHandle
+	}
+
+	id, err := expr.CanonicalHash(prop.Type, prop.LevelParams)
+	if err != nil || id != prop.StatementID {
+		return nil, fmt.Errorf("proposition identity changed: %w", ErrStaleHandle)
 	}
 
 	wireProp, lpCS, err := encodeClosedArg(prop.Type, prop.LevelParams)

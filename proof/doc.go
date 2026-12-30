@@ -5,7 +5,7 @@
 //
 // Trust boundary:
 //
-//   - Elaboration ([Session.Root], [Env.Elaborate], [Env.CheckProof],
+//   - Elaboration ([Session.Root], [Env.Elaborate], [Env.CheckProof], [Env.CheckProofs],
 //     [Env.DefineTheorem], [Env.StartGoal], [Env.Try], and [ModeMeta]) runs in
 //     an imported project environment with loadExts := true, where project
 //     macros and initializers execute with process permissions. Only open trusted
