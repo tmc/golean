@@ -151,8 +151,10 @@ func TestRunQualifyLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	nativePlatform := (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") ||
+		(runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64"))
 	args := []string{"-releases", strings.Join(rels, ","), "-json", "-dir", repoRoot}
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && slices.Contains(rels, liblean.HeaderRelease) {
+	if nativePlatform && slices.Contains(rels, liblean.HeaderRelease) {
 		args = append(args, "-native")
 	}
 
@@ -180,7 +182,7 @@ func TestRunQualifyLive(t *testing.T) {
 				t.Errorf("%s check %s failed: %s", rel.Release, dc.Name, dc.Detail)
 			}
 		}
-		if rel.Release == liblean.HeaderRelease && rep.NativeFlag && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		if rel.Release == liblean.HeaderRelease && rep.NativeFlag && nativePlatform {
 			if !rel.NativeExecuted || !rel.NativePassed {
 				t.Errorf("%s native = (executed=%t, passed=%t, reason=%q)", rel.Release, rel.NativeExecuted, rel.NativePassed, rel.NativeReason)
 			}

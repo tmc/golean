@@ -55,7 +55,7 @@ func TestNativePin(t *testing.T) {
 		t.Fatalf("pin %s differs from generated %s", release, liblean.HeaderRelease)
 	}
 	digests := map[string]string{}
-	for _, platform := range []string{"darwin-arm64", "linux-arm64"} {
+	for _, platform := range []string{"darwin-arm64", "linux-arm64", "linux-amd64"} {
 		goos, arch, _ := strings.Cut(platform, "-")
 		data, err := profiles.ReadFile(profilePath(release, goos, arch))
 		if err != nil {

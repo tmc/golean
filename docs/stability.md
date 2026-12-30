@@ -44,7 +44,7 @@ and are excluded from v1 compatibility guarantees:
 ### Internal packages (`internal/`)
 
 Packages under `internal/` (`internal/bind`, `internal/buildinput`,
-`internal/leanquery`, `internal/proofworker`) are private implementation details
+`internal/leanprobe`, `internal/leanquery`, `internal/proofworker`) are private implementation details
 enforced by the Go compiler.
 
 ## Compatibility contract
@@ -83,7 +83,11 @@ enforced by the Go compiler.
 
 `v4.34.0` is subprocess-only (`toolchain/releases/v4.34.0-subprocess.json`).
 Runtime SHA-256 profiles exist in `toolchain/` for `v4.37.1` (`darwin-arm64`,
-`linux-arm64`) and `v4.36.0` (`darwin-arm64`, `linux-arm64`, `linux-amd64`).
+`linux-arm64`, `linux-amd64`) and `v4.36.0` (`darwin-arm64`, `linux-arm64`,
+`linux-amd64`). On `linux/amd64`, the `v4.37.1` archive digest, header diffs,
+runtime SHA-256, and 213 exported ELF symbols are verified, and native
+execution is gated by `scripts/qualify-linux-amd64.sh` and the
+`linux-amd64-native` CI job (pending first native `x86_64` runner execution).
 Use `golean qualify` to verify installed toolchains and observe exact
 `native_executed` vs `subprocess_passed` status without extrapolating across
 untested platforms.
