@@ -27,22 +27,7 @@ def proposition (env : Environment) (text : String) : IO Expr := do
     throw <| .userError "expected a proposition"
   return e
 
-unsafe def compareTheorem (req : Json) : IO Json := do
-  let mod ← parseName (← IO.ofExcept (req.getObjValAs? String "module"))
-  let name ← parseName (← IO.ofExcept (req.getObjValAs? String "theorem"))
-  let imports ← (← IO.ofExcept (req.getObjValAs? (Array String) "imports")).mapM parseName
-  let trusted := imports.map fun m => ({module := m} : Import)
-  -- Check the full import closure before running trusted initializers.
-  let deps ← importModules trusted {} (loadExts := false)
-  if deps.header.moduleNames.contains mod then
-    throw <| .userError s!"expected imports include {mod}"
-  enableInitializersExecution
-  let isolated ← importModules trusted {} (loadExts := true)
-  let expected ← proposition isolated (← IO.ofExcept (req.getObjValAs? String "expected"))
-  let env ← importModules #[{module := mod}] {} (loadExts := false)
-  let env := env.setExporting false
-  for m in imports do
-    unless env.header.moduleNames.contains m do throw <| .userError s!"missing import {m}"
+def compareTheorem (env : Environment) (mod name : Name) (expected : Expr) (index : Nat) : IO Json := do
   let some i := env.getModuleIdxFor? name | throw <| .userError s!"unknown theorem {name}"
   unless env.header.moduleNames[i.toNat]! == mod do throw <| .userError s!"{name} is not from {mod}"
   let some (.thmInfo thm) := env.find? name | throw <| .userError s!"{name} is not a theorem"
@@ -50,13 +35,40 @@ unsafe def compareTheorem (req : Json) : IO Json := do
   let .ok same := Kernel.isDefEq env {} thm.type expected | throw <| .userError "kernel comparison failed"
   let ctx : Core.Context := { fileName := "<theorem>", fileMap := default }
   let (axs, _) ← ((GoLean.axioms name).run' {}).toIO ctx {env}
+  return Json.mkObj [
+    ("index", toJson index), ("defEq", toJson same), ("statement", Json.arr (encode [] thm.type)),
+    ("expected", Json.arr (encode [] expected)), ("theorem", toJson name.toString),
+    ("axioms", toJson ((axs.map toString).qsort (· < ·)))]
+
+unsafe def compareBatch (req : Json) (out : IO.FS.Handle) : IO Nat := do
+  let rows ← IO.ofExcept (req.getObjValAs? (Array Json) "matches")
+  let some first := rows[0]? | throw <| .userError "empty batch"
+  let mod ← parseName (← IO.ofExcept (first.getObjValAs? String "module"))
+  let imports ← (← IO.ofExcept (first.getObjValAs? (Array String) "imports")).mapM parseName
+  let trusted := imports.map fun m => ({module := m} : Import)
+  -- Check the full import closure before running trusted initializers.
+  let deps ← importModules trusted {} (loadExts := false)
+  if deps.header.moduleNames.contains mod then
+    throw <| .userError s!"expected imports include {mod}"
+  enableInitializersExecution
+  let isolated ← importModules trusted {} (loadExts := true)
+  -- Finish all elaboration in the original trusted environment before
+  -- importing any data from the candidate module.
+  let checks ← rows.mapM fun row => do
+    let name ← parseName (← IO.ofExcept (row.getObjValAs? String "theorem"))
+    let expected ← proposition isolated (← IO.ofExcept (row.getObjValAs? String "expected"))
+    pure (name, expected)
+  let env ← importModules #[{module := mod}] {} (loadExts := false)
+  let env := env.setExporting false
+  for m in imports do
+    unless env.header.moduleNames.contains m do throw <| .userError s!"missing import {m}"
   let paths ← env.header.moduleNames.mapM fun m => do
     let path ← IO.FS.realPath (← findOLean m)
     pure (m.toString, toJson path.toString)
-  return Json.mkObj [
-    ("defEq", toJson same), ("statement", Json.arr (encode [] thm.type)),
-    ("expected", Json.arr (encode [] expected)), ("paths", Json.mkObj paths.toList),
-    ("axioms", toJson ((axs.map toString).qsort (· < ·)))]
+  out.putStrLn (Json.mkObj paths.toList).compress
+  for (name, expected) in checks, index in [:checks.size] do
+    out.putStrLn (← compareTheorem env mod name expected index).compress
+  return checks.size
 
 end Corpus
 
@@ -64,6 +76,5 @@ unsafe def main (args : List String) : IO Unit := do
   let [path] := args | throw <| .userError "missing output"
   initSearchPath (← findSysroot)
   let req ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
-  let result ← Corpus.compareTheorem (← IO.ofExcept (req.getObjVal? "match"))
-  IO.FS.writeFile path result.compress
-  IO.println 1
+  let count ← IO.FS.withFile path .write (Corpus.compareBatch req)
+  IO.println count

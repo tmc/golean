@@ -11,11 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/tmc/golean/internal/leanexec"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -36,16 +35,20 @@ func TestCompiledQueries(t *testing.T) {
 	ctx := t.Context()
 	cache := cacheTestDir(t)
 	start := time.Now()
-	if _, err := cachedQuery(ctx, tc, t.TempDir()); err != nil {
+	if _, err := leanexec.Compiled(ctx, tc, t.TempDir(), source); err != nil {
 		t.Fatal(err)
 	}
 	t.Log("cold build", time.Since(start))
 	// An invalid executable would make the first query fail if it were run.
-	key, _ := queryBuild(tc)
+	entries, err := os.ReadDir(cache)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("cache entries: %v, %v", entries, err)
+	}
+	key := entries[0].Name()
 	if err := os.WriteFile(filepath.Join(cache, key, "query"), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cachedQuery(ctx, tc, t.TempDir()); err != nil {
+	if _, err := leanexec.Compiled(ctx, tc, t.TempDir(), source); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
 	requests := []serveRequest{
@@ -114,102 +117,6 @@ func TestCompiledQueries(t *testing.T) {
 	}
 }
 
-func TestCachePublication(t *testing.T) {
-	cacheTestDir(t)
-	dir, err := cacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var count atomic.Int32
-	build := func(stage string) error {
-		count.Add(1)
-		path := filepath.Join(stage, "query")
-		if err := os.WriteFile(path, []byte("verified"), 0600); err != nil {
-			return err
-		}
-		return os.Chmod(path, 0775)
-	}
-	ctx := t.Context()
-	var wg sync.WaitGroup
-	for range 6 {
-		tmp := t.TempDir()
-		wg.Go(func() {
-			path, err := installQuery(ctx, dir, "key", tmp, build)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			data, err := os.ReadFile(path)
-			if err != nil || string(data) != "verified" {
-				t.Errorf("copy %q: %v", data, err)
-			}
-		})
-	}
-	wg.Wait()
-	if count.Load() != 1 {
-		t.Fatalf("got %d builds on first use", count.Load())
-	}
-	entry := filepath.Join(dir, "key")
-	exe := filepath.Join(entry, "query")
-	if err := os.WriteFile(exe, []byte("modified"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	path, err := installQuery(ctx, dir, "key", t.TempDir(), build)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count.Load() != 2 {
-		t.Fatal("did not rebuild after tampering")
-	}
-	if err := os.WriteFile(exe, []byte("changed after verification"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != "verified" {
-		t.Fatalf("executing unverified bytes %q: %v", b, err)
-	}
-	if err := os.Remove(exe); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path, exe); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := verifiedQuery(entry); err == nil {
-		t.Error("accepted symlink to valid binary")
-	}
-	if _, err := installQuery(ctx, dir, "key", t.TempDir(), func(string) error { return os.ErrInvalid }); err == nil {
-		t.Fatal("accepted failed build")
-	}
-	if _, err := os.Stat(entry); !os.IsNotExist(err) {
-		t.Fatal("failed build published")
-	}
-}
-
-func TestPrivateCache(t *testing.T) {
-	dir := cacheTestDir(t)
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cacheDir(); err == nil {
-		t.Fatal("accepted public directory")
-	}
-	link := dir + "-link"
-	if err := os.Symlink(dir, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{link, filepath.Join(link, "subdir")} {
-		t.Setenv("GOLEAN_QUERY_CACHE", bad)
-		if _, err := cacheDir(); err == nil {
-			t.Fatalf("accepted symlink %s", bad)
-		}
-	}
-}
-
 // Keep the cache tests independent of the worker compatibility probe.
 func cacheToolchain(root string) toolchain.Toolchain {
 	return toolchain.Toolchain{Root: root, Profile: toolchain.Profile{
@@ -237,28 +144,8 @@ func TestQueryFallback(t *testing.T) {
 	}
 }
 
-func TestCacheKey(t *testing.T) {
-	tc := toolchain.Toolchain{Root: "/lean", Profile: toolchain.Profile{Revision: "a", Platform: "one"}}
-	key, _ := queryBuild(tc)
-	for _, change := range []func(*toolchain.Toolchain){
-		func(tc *toolchain.Toolchain) { tc.Root = "/different" },
-		func(tc *toolchain.Toolchain) { tc.Profile.Revision = "b" },
-		func(tc *toolchain.Toolchain) { tc.Profile.Platform = "two" },
-	} {
-		next := tc
-		change(&next)
-		if k, _ := queryBuild(next); k == key {
-			t.Fatal("reused key after input change")
-		}
-	}
-}
-
 func TestFailedQueryIsFinal(t *testing.T) {
 	cacheTestDir(t)
-	cache, err := cacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
 	tc := cacheToolchain(root)
 	if err := os.Mkdir(filepath.Join(root, "bin"), 0700); err != nil {
@@ -268,12 +155,10 @@ func TestFailedQueryIsFinal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "bin", "lake"), []byte("#!/bin/sh\necho \"$2\" >> calls\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	key, _ := queryBuild(tc)
-	_, err = installQuery(t.Context(), cache, key, t.TempDir(), func(stage string) error {
-		return os.WriteFile(filepath.Join(stage, "query"), []byte("unused"), 0600)
-	})
-	if err != nil {
-		t.Fatal(err)
+	for tool, script := range map[string]string{"lean": "exit 0", "leanc": "echo unused > query"} {
+		if err := os.WriteFile(filepath.Join(root, "bin", tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := queryWithToolchain(t.Context(), tc, root, "Demo", new(Summary), "summary", "foo"); err == nil {
 		t.Fatal("expected query error")
@@ -312,7 +197,7 @@ func TestQueryPanic(t *testing.T) {
 	for _, mode := range []string{"off", cache} {
 		t.Setenv("GOLEAN_QUERY_CACHE", mode)
 		if mode == cache {
-			if _, err := cachedQuery(ctx, tc, t.TempDir()); err != nil {
+			if _, err := leanexec.Compiled(ctx, tc, t.TempDir(), source); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/golean/exp/internal/batchinspect"
-	"github.com/tmc/golean/internal/leanprobe"
+	"github.com/tmc/golean/internal/leanexec"
 	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
@@ -77,10 +77,10 @@ type Result struct {
 }
 
 type request struct {
-	Match    *Proposition `json:"match,omitempty"`
-	Modules  []string     `json:"modules"`
-	Bodies   bool         `json:"bodies"`
-	Internal bool         `json:"internal"`
+	Matches  []Proposition `json:"matches,omitempty"`
+	Modules  []string      `json:"modules"`
+	Bodies   bool          `json:"bodies"`
+	Internal bool          `json:"internal"`
 }
 
 // run spools one line per declaration to a private file, so a large corpus
@@ -106,20 +106,17 @@ func run(ctx context.Context, dir string, req request, consume func(*json.Decode
 	}
 	defer os.RemoveAll(tmp)
 
-	main := filepath.Join(tmp, "Corpus.lean")
 	path := filepath.Join(tmp, "rows.jsonl")
 	program := source
-	if req.Match != nil {
+	if req.Matches != nil {
 		program = []byte(leanquery.Prelude + encoder + matcher)
 		proj.provenance.Script = fmt.Sprintf("%x", sha256.Sum256(program))
 	}
-	if err := leanprobe.Require(ctx, proj.tc, "synthesis", program); err != nil {
+	args, err := leanexec.Args(ctx, proj.tc, tmp, "synthesis", program)
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(main, program, 0600); err != nil {
-		return err
-	}
-	cmd := lake.Command(ctx, proj.tc, proj.root, "env", "lean", "--run", main, path)
+	cmd := lake.Command(ctx, proj.tc, proj.root, append(args, path)...)
 	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	res, err := worker.RunCaptured(ctx, cmd, append(input, '\n'), 64<<10, 64<<10, true)
 	if err != nil {

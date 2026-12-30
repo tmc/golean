@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/tmc/golean/internal/leanquery"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -18,6 +20,27 @@ func ExampleMatchProposition() {
 	_, err := MatchProposition(context.Background(), ".", q)
 	fmt.Println(err)
 	// Output: self or duplicate import "Demo"
+}
+
+func ExampleMatchPropositions() {
+	qs := []Proposition{
+		{Module: "Demo", Theorem: "correct", Expected: "True"},
+		{Module: "Other", Theorem: "correct", Expected: "True"},
+	}
+	_, err := MatchPropositions(context.Background(), ".", qs)
+	fmt.Println(err)
+	// Output: proposition 1: different module or imports
+}
+
+func TestBatchInput(t *testing.T) {
+	q := Proposition{Module: "Demo", Theorem: "foo", Expected: "True"}
+	other := q
+	other.Imports = []string{"Base"}
+	for _, qs := range [][]Proposition{nil, {q, other}} {
+		if got, err := MatchPropositions(t.Context(), ".", qs); got != nil || err == nil {
+			t.Fatalf("invalid batch: %v, %v", got, err)
+		}
+	}
 }
 
 func TestPropositionInput(t *testing.T) {
@@ -146,6 +169,32 @@ def privateGoal : Prop := True
 			}
 		})
 	}
+	t.Run("batch", func(t *testing.T) {
+		qs := []Proposition{
+			{Module: "Demo", Theorem: "correct", Expected: "True"},
+			{Module: "Demo", Theorem: "correct", Expected: "False", Imports: []string{"Init"}},
+			{Module: "Demo", Theorem: "unfinished", Expected: "False"},
+		}
+		t.Setenv("GOLEAN_QUERY_CACHE", "off")
+		rows, err := MatchPropositions(ctx, root, qs)
+		if err != nil || len(rows) != 3 || !rows[0].DefEq || rows[1].DefEq || !rows[2].DefEq || strings.Join(rows[2].Axioms, ",") != "sorryAx" {
+			t.Fatalf("batch: %+v, %v", rows, err)
+		}
+		if qs[0].Imports != nil || rows[0].StatementID != rows[1].StatementID || rows[0].ExpectedID == rows[1].ExpectedID {
+			t.Fatal("mutated input or wrong row identity")
+		}
+		if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+			useCompiled(t, tc, []byte(leanquery.Prelude+encoder+matcher))
+			compiled, err := MatchPropositions(ctx, root, qs)
+			if err != nil || !reflect.DeepEqual(rows, compiled) {
+				t.Fatalf("batch changed when compiled: %+v, %v", compiled, err)
+			}
+		}
+		qs[1].Theorem = "missing"
+		if got, err := MatchPropositions(ctx, root, qs); got != nil || err == nil || !strings.Contains(err.Error(), "unknown theorem") {
+			t.Fatalf("partially valid batch returned %v, %v", got, err)
+		}
+	})
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("candidate initializer ran or stat failed: %v", err)
 	}

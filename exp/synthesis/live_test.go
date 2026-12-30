@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/golean/internal/leanexec"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -60,9 +62,20 @@ def useQuoted := «a b» "hello"
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	t.Setenv("GOLEAN_QUERY_CACHE", "off")
 	var b bytes.Buffer
 	if err := Export(ctx, root, Options{}, &b); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		useCompiled(t, tc, source)
+		var compiled bytes.Buffer
+		if err := Export(ctx, root, Options{}, &compiled); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(b.Bytes(), compiled.Bytes()) {
+			t.Fatal("compiled export differs from script")
+		}
 	}
 	rows := map[string]Record{}
 	dec := json.NewDecoder(&b)
@@ -134,5 +147,19 @@ def useQuoted := «a b» "hello"
 	}
 	if rs, _, err := c.Check(ctx, cs[:1]); err == nil || rs != nil {
 		t.Fatal("accepted stale environment")
+	}
+}
+
+// useCompiled requires a genuine compilation in an empty cache so a script
+// fallback cannot pass the comparison by running the script twice.
+func useCompiled(t *testing.T, tc toolchain.Toolchain, src []byte) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOLEAN_QUERY_CACHE", filepath.Join(dir, "cache"))
+	if _, err := leanexec.Compiled(t.Context(), tc, t.TempDir(), src); err != nil {
+		t.Fatal(err)
 	}
 }

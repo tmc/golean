@@ -38,10 +38,11 @@ jobs:
           if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
             export GOLEAN_REPLAY_RELEASE="$GOLEAN_TEST_RELEASE"
           fi
-          go test -count=1 -timeout 25m -v ./expr ./proof ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
+          go test -count=1 -timeout 25m -v ./internal/leanexec ./expr ./proof ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
           required=(
             TestCheckExport TestLeanchecker TestNanoda
             TestProjectionAxioms TestCorpusRoundTrip TestMatchProposition TestDataImport
+            TestCachePublication TestMatchProposition/batch
             TestMatchProposition/inline_match TestMatchProposition/imported_match
             TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
             TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms

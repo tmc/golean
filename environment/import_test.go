@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/golean/compiler"
+	"github.com/tmc/golean/internal/leanexec"
 	"github.com/tmc/golean/lake"
 	"github.com/tmc/golean/toolchain"
 )
@@ -105,7 +106,7 @@ theorem parserBad : False := by sorry
 			t.Setenv("GOLEAN_QUERY_CACHE", "off")
 			if mode == "compiled" {
 				cacheTestDir(t)
-				if _, err := cachedQuery(ctx, tc, t.TempDir()); err != nil {
+				if _, err := leanexec.Compiled(ctx, tc, t.TempDir(), source); err != nil {
 					t.Fatal(err)
 				}
 			}

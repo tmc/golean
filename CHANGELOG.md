@@ -11,6 +11,9 @@
   and returns independent replay evidence under an explicit axiom policy.
 - macOS and Linux reuse successful worker compatibility probes across
   processes. Set `GOLEAN_QUERY_CACHE=off` to force fresh probes.
+- Experimental `synthesis.MatchPropositions` compares several independent
+  expectations against one compiled module in a single Lean process.
+  Synthesis workers share the inspection executable cache.
 - Added weekly stable and release candidate checks, and a native Linux
   amd64 qualification job. Native execution is pending.
 

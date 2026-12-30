@@ -10,12 +10,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/tmc/golean/internal/leanprobe"
+	"github.com/tmc/golean/internal/leanexec"
 	"github.com/tmc/golean/lake"
 )
 
@@ -54,19 +53,15 @@ func Open(ctx context.Context, dir string, modules []string) (*Checker, error) {
 }
 
 func (c *Checker) start(ctx context.Context) error {
-	if err := leanprobe.Require(ctx, c.p.tc, "synthesis", source); err != nil {
+	args, err := leanexec.Args(ctx, c.p.tc, c.dir, "synthesis", source)
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(c.dir, "Corpus.lean")
-	if err := os.WriteFile(path, source, 0600); err != nil {
-		return err
-	}
-	cmd := lake.Command(ctx, c.p.tc, c.p.root, "env", "lean", "--run", path, "--serve")
+	cmd := lake.Command(ctx, c.p.tc, c.p.root, append(args, "--serve")...)
 	cmd.Env = append(cmd.Env, "LEAN_ABORT_ON_PANIC=1")
 	isolateProcessGroup(cmd)
 	cmd.Cancel = func() error { killProcessGroup(cmd); return nil }
 	cmd.WaitDelay = time.Second
-	var err error
 	c.in, err = cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -90,7 +85,7 @@ func (c *Checker) start(ctx context.Context) error {
 	return c.p.fresh(ctx)
 }
 
-// Close stops the checker and removes its private script.
+// Close stops the checker and removes its temporary files.
 func (c *Checker) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

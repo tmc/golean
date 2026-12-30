@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package environment
+package leanexec
 
 import (
 	"context"
@@ -17,12 +17,12 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-func queryBuild(tc toolchain.Toolchain) (string, [][]string) {
+func queryBuild(tc toolchain.Toolchain, source []byte) (string, [][]string) {
 	commands := [][]string{
 		{"lean", "-c", "Query.c", "Query.lean"},
 		{"leanc", "-O0", "-o", "query", "Query.c", "-lleanshared", "-Wl,-rpath," + filepath.Join(tc.Root, "lib", "lean")},
 	}
-	key := fmt.Sprintf("%q %q %s %s %x %q", tc.Profile.Revision, tc.Profile.Platform, runtime.GOOS, runtime.GOARCH, QueryHash(), commands)
+	key := fmt.Sprintf("%q %q %s %s %x %q", tc.Profile.Revision, tc.Profile.Platform, runtime.GOOS, runtime.GOARCH, sha256.Sum256(source), commands)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key))), commands
 }
 
@@ -85,12 +85,13 @@ func lockDir(ctx context.Context, dir string) (*os.File, error) {
 	}
 }
 
-func cachedQuery(ctx context.Context, tc toolchain.Toolchain, tmp string) (string, error) {
+// Compiled returns a private executable copy or an error if compilation is unavailable.
+func Compiled(ctx context.Context, tc toolchain.Toolchain, tmp string, source []byte) (string, error) {
 	dir, err := cacheDir()
 	if err != nil {
 		return "", err
 	}
-	key, commands := queryBuild(tc)
+	key, commands := queryBuild(tc, source)
 	return installQuery(ctx, dir, key, tmp, func(build string) error {
 		if err := os.WriteFile(filepath.Join(build, "Query.lean"), source, 0600); err != nil {
 			return err

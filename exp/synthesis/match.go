@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,66 +53,103 @@ type Match struct {
 // the toolchain must reside under the project root. Serialize builds with
 // checks and compare returned provenance with independently pinned inputs.
 func MatchProposition(ctx context.Context, dir string, q Proposition) (Match, error) {
-	if len(q.Imports) == 0 {
-		q.Imports = []string{"Init"}
-	} else {
-		q.Imports = slices.Clone(q.Imports)
+	rows, err := MatchPropositions(ctx, dir, []Proposition{q})
+	if err != nil {
+		return Match{}, err
 	}
-	for _, s := range append([]string{q.Module, q.Theorem, q.Expected}, q.Imports...) {
-		if strings.TrimSpace(s) == "" || !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
-			return Match{}, fmt.Errorf("invalid proposition input")
+	return rows[0], nil
+}
+
+// MatchPropositions compares a nonempty batch in request order. All requests
+// must use the same module and ordered imports. Each expected proposition
+// elaborates in the same trusted environment before the candidate is loaded.
+// A mismatch is a result with DefEq false. Any error discards the batch.
+// The trust and policy requirements of [MatchProposition] apply.
+func MatchPropositions(ctx context.Context, dir string, queries []Proposition) ([]Match, error) {
+	if len(queries) == 0 {
+		return nil, fmt.Errorf("empty proposition batch")
+	}
+	qs := slices.Clone(queries)
+	for i := range qs {
+		q := &qs[i]
+		if len(q.Imports) == 0 {
+			q.Imports = []string{"Init"}
+		} else {
+			q.Imports = slices.Clone(q.Imports)
+		}
+		for _, s := range append([]string{q.Module, q.Theorem, q.Expected}, q.Imports...) {
+			if strings.TrimSpace(s) == "" || !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+				return nil, fmt.Errorf("invalid proposition input")
+			}
+		}
+		seen := map[string]bool{q.Module: true}
+		for _, mod := range q.Imports {
+			if seen[mod] {
+				return nil, fmt.Errorf("self or duplicate import %q", mod)
+			}
+			seen[mod] = true
+		}
+
+		if q.Module != qs[0].Module || !slices.Equal(q.Imports, qs[0].Imports) {
+			return nil, fmt.Errorf("proposition %d: different module or imports", i)
 		}
 	}
-	seen := map[string]bool{q.Module: true}
-	for _, mod := range q.Imports {
-		if seen[mod] {
-			return Match{}, fmt.Errorf("self or duplicate import %q", mod)
-		}
-		seen[mod] = true
-	}
-	req := request{Modules: append([]string{q.Module}, q.Imports...), Match: &q}
-	m := Match{Proposition: q}
+	req := request{Modules: append([]string{qs[0].Module}, qs[0].Imports...), Matches: qs}
+	results := make([]Match, len(qs))
 	err := run(ctx, dir, req, func(d *json.Decoder, p project, count int) error {
-		var row struct {
-			DefEq               *bool
-			Statement, Expected Expr
-			Paths               map[string]string
-			Axioms              []string
+		if count != len(qs) {
+			return fmt.Errorf("got %d comparisons, want %d", count, len(qs))
 		}
-		if err := d.Decode(&row); err != nil {
+		var paths map[string]string
+		if err := d.Decode(&paths); err != nil {
 			return err
 		}
-		if count != 1 || row.DefEq == nil || row.Axioms == nil {
-			return fmt.Errorf("incomplete theorem comparison")
-		}
 		for _, mod := range req.Modules {
-			if row.Paths[mod] == "" {
+			if paths[mod] == "" {
 				return fmt.Errorf("missing module %q", mod)
 			}
 		}
-		m.DefEq, m.Axioms, m.Provenance = *row.DefEq, row.Axioms, p.provenance
-		var err error
-		m.StatementID, err = row.Statement.ID(0)
+		modules, err := projectModules(p, paths)
 		if err != nil {
 			return err
 		}
-		m.ExpectedID, err = row.Expected.ID(0)
-		if err != nil {
-			return err
+		if modules[qs[0].Module] == "" {
+			return fmt.Errorf("theorem module %q outside project", qs[0].Module)
 		}
-		m.Modules, err = projectModules(p, row.Paths)
-		if err != nil {
-			return err
-		}
-		if m.Modules[q.Module] == "" {
-			return fmt.Errorf("theorem module %q outside project", q.Module)
+		for i, q := range qs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var row struct {
+				Index               *int
+				Theorem             string
+				DefEq               *bool
+				Statement, Expected Expr
+				Axioms              []string
+			}
+			if err := d.Decode(&row); err != nil {
+				return err
+			}
+			if row.Index == nil || *row.Index != i || row.Theorem != q.Theorem || row.DefEq == nil || row.Axioms == nil {
+				return fmt.Errorf("incomplete or mismatched theorem comparison %d", i)
+			}
+			m := Match{Proposition: q, DefEq: *row.DefEq, Axioms: row.Axioms, Provenance: p.provenance, Modules: maps.Clone(modules)}
+			m.StatementID, err = row.Statement.ID(0)
+			if err != nil {
+				return err
+			}
+			m.ExpectedID, err = row.Expected.ID(0)
+			if err != nil {
+				return err
+			}
+			results[i] = m
 		}
 		return nil
 	})
 	if err != nil {
-		return Match{}, err
+		return nil, err
 	}
-	return m, nil
+	return results, nil
 }
 
 // The project snapshot cannot identify dependencies in sibling checkouts.

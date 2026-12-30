@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package environment
+package leanexec
 
 import (
 	"context"
@@ -9,6 +9,6 @@ import (
 	"github.com/tmc/golean/toolchain"
 )
 
-func cachedQuery(context.Context, toolchain.Toolchain, string) (string, error) {
+func Compiled(context.Context, toolchain.Toolchain, string, []byte) (string, error) {
 	return "", errors.ErrUnsupported
 }

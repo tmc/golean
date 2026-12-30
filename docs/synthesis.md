@@ -99,6 +99,12 @@ The stdio protocol is an agent integration point. It accepts structured
 terms only, with no source evaluation or network listener. Lake can run
 code with your permissions. This is not a sandbox.
 
+On macOS and Linux, corpus export, checking and theorem comparison reuse
+compiled Lean workers across runs. Only the executable is cached. Each
+request still checks its project inputs. Set `GOLEAN_QUERY_CACHE=off` to
+run the scripts directly. See [inspection](inspection.md) for cache trust
+and permissions.
+
 ## Compare a theorem with an independent proposition
 
 Use `MatchProposition` on a freshly built, trusted Lake project when the
@@ -119,6 +125,13 @@ if !m.DefEq {
     return errors.New("unexpected theorem statement")
 }
 ```
+
+For several comparisons, call `synthesis.MatchPropositions(ctx, dir, queries)`
+with a nonempty slice of `synthesis.Proposition`. Use the same module and
+ordered imports throughout. Lean elaborates all expectations before
+loading the candidate module as data. Results follow input order. A type
+mismatch sets `DefEq` to false for that entry. An error, such as a missing
+theorem, discards the entire batch.
 
 The expected term is elaborated with the specified imports (default
 `Init`). They must be dependencies of the theorem module. An import that
