@@ -159,7 +159,7 @@ func TestIntegrationConsumerLive(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short: skipping live consumer integration tests")
 	}
-	if rel := os.Getenv("GOLEAN_TEST_RELEASE"); rel != "" && rel != liblean.HeaderRelease {
+	if rel := os.Getenv("GOLEAN_TEST_RELEASE"); rel != liblean.HeaderRelease {
 		t.Skipf("GOLEAN_TEST_RELEASE=%s != %s", rel, liblean.HeaderRelease)
 	}
 	if _, err := exec.LookPath("lean"); err != nil {
@@ -169,8 +169,14 @@ func TestIntegrationConsumerLive(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "./...")
 	cmd.Dir = filepath.Join("testdata", "consumer")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("live consumer integration failed: %v\n%s", err, out)
+	}
+	for _, name := range []string{"TestConsumerLiveEndToEnd", "TestConsumerLiveNative"} {
+		if !strings.Contains(string(out), "--- PASS: "+name+" (") {
+			t.Fatalf("%s did not pass:\n%s", name, out)
+		}
 	}
 }
 

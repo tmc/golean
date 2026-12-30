@@ -38,7 +38,7 @@ jobs:
           if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
             export GOLEAN_REPLAY_RELEASE="$GOLEAN_TEST_RELEASE"
           fi
-          go test -count=1 -timeout 25m -v ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
+          go test -count=1 -timeout 25m -v ./expr ./proof ./replay ./environment ./compiler ./exp/internal/... ./exp/cmd/... ./exp/synthesis ./exp/proofstate ./exp/prooftrace ./exp/search ./exp/proofbench | tee "$log"
           required=(
             TestCheckExport TestLeanchecker TestNanoda
             TestProjectionAxioms TestCorpusRoundTrip TestMatchProposition TestDataImport
@@ -46,14 +46,14 @@ jobs:
             TestCleanReplayEquality TestDataOnlyImport TestCompiledQueries
             TestQueryPanic TestInspectionPanic TestDriverProjectionAxioms
             TestDriverPolicy TestInspectEndToEnd TestSessionMissingNonce
-            TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule
+            TestInspect TestFullAudit TestAuditExit TestLeanVetFullModeStaleBuildAndUnlistedModule
             "TestCrossVersionMatrix/$GOLEAN_TEST_RELEASE"
             TestMidBatchMutations/removed_olean/RunBatch
             TestMidBatchMutations/removed_olean/Do
           )
           if [[ "$GOLEAN_TEST_RELEASE" == v4.37.1 ]]; then
             required+=(
-              TestReplayLive
+              TestReplayLive TestLiveProofSession_R1bAndR3 TestLiveProofRepairWorkflow
               TestLiveSession_TryManyIsolationAndReplay TestNegativeControls
               TestLiveReplayVerificationAndRejections TestLiveSearchVerifyAndReplay
               TestProofBenchThreeArmQuick TestPBEReplayWorkflow
@@ -66,4 +66,15 @@ jobs:
               echo "$test did not run to completion" >&2
               exit 1
             fi
+          done
+      - name: Check native calls and the external Go consumer
+        if: matrix.lean == 'v4.37.1'
+        env:
+          CGO_ENABLED: '0'
+          GOLEAN_TEST_RICH: '1'
+        run: |
+          log="$RUNNER_TEMP/native.log"
+          go test -count=1 -v -run '^(TestCallbacks|TestIntegrationConsumerLive|TestRichNative)$' . ./internal/bind | tee "$log"
+          for test in TestCallbacks TestIntegrationConsumerLive TestRichNative; do
+            grep -Fq -- "--- PASS: $test (" "$log" || { echo "$test did not pass" >&2; exit 1; }
           done
