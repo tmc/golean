@@ -41,10 +41,14 @@ defer lean.Dec(r)
 fmt.Println(lean.String(r))
 ```
 
-The tests build `testdata/Probe.lean` with the toolchain on `PATH` and
-cover scalars, strings, big naturals, constructors, IO results, panics,
-goroutines, reference-count leaks, the C layout the object operations
-assume, and running Lean's elaborator on source text.
+The tests build `testdata/Probe.lean` and `testdata/Callback.lean` with the
+toolchain on `PATH` and cover scalars, strings, big naturals and integers
+(`NewNat`/`Nat`, `NewInt`/`Int`), signed fixed-width integers (`BoxInt8`..`BoxInt64`),
+floats (`BoxFloat`, `BoxFloat32`), constructors, IO results, panics, closures,
+callbacks (including `Task.spawn` and `ApplyN`), goroutines, reference-count
+leaks, the C layout the object operations assume, and running Lean's elaborator
+on source text. See [callbacks](callbacks.md) and
+[concurrency and lifetimes](concurrency.md).
 
 ## Generating Go bindings
 
@@ -56,28 +60,47 @@ GOLEAN_TEST_HELLO=1 go test ./examples/hello ./environment
 ```
 
 Bind reads direct exports from the built module. It rejects nullary
-definitions because Lean emits them as data. It checks Lean types and
-compiler IR for UInt8, UInt16, UInt32, UInt64, Bool, String, ByteArray and
-`Option UInt64`. Byte arrays are copied to and from Go byte slices. A nil
-`*uint64` represents `none`. Bind also accepts nontrivial structures with
-supported scalar fields when their constructor layout is known.
-[Arrays and fallible results](bind-types.md) describes supported
-`Array UInt64`, `Array String` and `Except String` signatures.
+non-`IO` definitions because Lean emits them as data. It checks Lean types
+and compiler IR for primitive scalars (`UInt8`..`UInt64`, `Int8`..`Int64`,
+`Bool`, `Float`, `Float32`), `String`, `ByteArray`, arbitrary-precision
+`Nat` and `Int`, composable containers (`Option`, `Array`, `List`, `Prod`,
+`Sum`), nested non-trivial `structure` types, pure enums, non-parameterized
+non-indexed `inductive` types, `Except` results, and `IO` results.
+See [supported types](bind-types.md) and [the native example](../examples/native).
 
-Use simple module names with ASCII letters and digits. Build the shared library and
-regenerate the Go file from the same source. Open checks the runtime, but
-cannot detect a stale export signature in your library. Initialize only
-one module per process. Pass valid UTF-8 strings.
+Use simple module names with ASCII letters and digits. Build the shared
+library and regenerate the Go file from the same source. Generated code
+embeds `GeneratedABIDigest` and `GeneratedSignatureManifest` and provides
+three ways to open a module:
+
+- `Open(ctx, libPath)` checks `liblean.HeaderCommit`, the runtime SHA-256,
+  symbol resolution, and `_golean_abi_<Module>` (when exported) before calling
+  `lean.Initialize`.
+- `OpenVerified(ctx, libPath, projectDir)` runs `VerifyLibrary` first,
+  re-inspecting `projectDir` via `compiler.Inspect`, comparing
+  `GeneratedSignatureManifest`, checking symbols, and verifying that `libPath`
+  is not older than `.lean` sources or `.olean` build outputs. Drift returns
+  `ErrSignatureMismatch` or `ErrStaleLibrary` before `lean.Initialize`.
+- `OpenIsolated(ctx, libPath, opts...)` runs generated exports in an isolated
+  child worker process with `LEAN_ABORT_ON_PANIC=1`. Context cancellation
+  kills the child process group and returns `ctx.Err()`. A Lean panic aborts
+  the worker and returns `*lean.IsolatedCallError`. Call
+  `ServeIsolatedIfRequested()` explicitly in `main()` or `TestMain`, or supply
+  `WithWorkerBinary` / `WithWorkerCommand`.
 
 ### Trust and failure modes
 
 Only load trusted libraries built for the pinned release. Initialize
-checks the release after loading and starting the runtime. The native
-example has run on macOS arm64 and Linux arm64.
+checks the release after loading and starting the runtime. Native execution
+has been run on `darwin/arm64` and previously focused-checked on `linux/arm64`.
+`liblean/target_linux_amd64.go` adds Linux amd64 target metadata and
+cross-builds cleanly, while native execution on `linux/amd64` has not yet
+been run locally.
 
-A Lean panic returns a default value without telling Go, an internal Lean
-panic exits the process, and a call that does not terminate cannot be
-interrupted. For Lean code that can fail, run it in a subprocess instead.
+In direct mode (`Open` / `OpenVerified`), a Lean panic returns a default
+value without telling Go, an internal Lean panic exits the process, and a
+call that does not terminate cannot be interrupted. For Lean code that can
+panic or block, use `OpenIsolated` or run it in a subprocess instead.
 
 ### Startup failures
 

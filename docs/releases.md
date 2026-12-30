@@ -36,11 +36,22 @@ files exactly. For a different release, review all changes, including
 lost C comparisons. Every listed inline comparison must actually pass.
 
 For a release already in GoLean's embedded inventory, run the same checks
-with the built-in profile.
+with the built-in profile, or run `golean qualify` across installed toolchains:
 
 ```sh
 go run ./cmd/golean test v4.37.1 "$LIBGEN"
+go run ./cmd/golean qualify -releases v4.29.1,v4.34.0,v4.36.0,v4.37.1 -native -json
 ```
+
+`golean qualify` builds a temporary Lean project for each listed release,
+runs `toolchain.Subprocess`, `lake.Check`, and differential oracle checks
+(`environment_oracle`, `compiler_oracle`, `bind_codegen`,
+`replay_leanchecker`, `lean_eval_oracle`), and runs native `liblean`/root
+tests only when `-native` is passed and the release matches the current
+host platform and `liblean.HeaderRelease`. Its JSON report records
+`native_executed: false` whenever native execution did not run on that
+platform/release. See [stability and compatibility](stability.md) for the
+package and platform matrix.
 
 ## Adding a release
 
@@ -97,10 +108,15 @@ regeneration. The generated variable name can change. Check
 `TestPlatformTarget` against each installed header and run the C comparisons
 on both the shared and freshly generated bindings.
 
-The 4.37.1 checks on macOS arm64 and in an Ubuntu arm64 VM covered native
-calls, C comparisons, Hello, compiler inspection and environment queries.
-The parity tests enable a private cache even with the default cache off.
-Linux amd64 is experimental and untested for this release.
+The 4.37.1 checks on macOS arm64 (and earlier focused checks in an Ubuntu
+arm64 VM) covered native calls, C comparisons, Hello, compiler inspection
+and environment queries. The parity tests enable a private cache even with
+the default cache off. `liblean/target_linux_amd64.go` sets the Linux amd64
+target triple (`x86_64-unknown-linux-gnu`) and cross-builds (`GOOS=linux
+GOARCH=amd64 CGO_ENABLED=0`) pass `go build` and `go vet`; native execution
+on `linux/amd64` has not yet been run locally. See
+[callbacks](callbacks.md) and [concurrency and lifetimes](concurrency.md) for
+runtime and cross-thread details.
 
 Update both lean-toolchain files together. Rebuild the example, regenerate
 its wrapper from the selected release, and exercise the actual loader.
@@ -112,6 +128,11 @@ cp "$dir/hello_gen.go" examples/hello/hello_gen.go
 GOWORK=off CGO_ENABLED=0 GOLEAN_TEST_HELLO=1 GOLEAN_TEST_RICH=1 \
   GOLEAN_TEST_RELEASE=v4.37.1 GOLEAN_REPLAY_RELEASE=v4.37.1 \
   GOLEAN_QUERY_CACHE=off go test -count=1 -timeout 25m ./...
+GOWORK=off CGO_ENABLED=0 go run ./examples/hello
+GOWORK=off CGO_ENABLED=0 go run ./examples/verify
+GOWORK=off CGO_ENABLED=0 go run ./examples/native
+GOWORK=off CGO_ENABLED=0 go run ./examples/repair
+GOWORK=off CGO_ENABLED=0 go run ./examples/callbacks
 ```
 
 The initial native code came from `tmc/libexp` at `a548589a`. The Lean

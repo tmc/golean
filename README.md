@@ -5,13 +5,14 @@ check proofs, try tactics and call compiled Lean functions without cgo.
 
 | I want to… | Start here |
 |---|---|
-| [Inspect and verify](#inspect-and-verify) | Read a theorem's type, trace its axioms and replay proofs. |
-| [Develop and search](#develop-and-search) | Check many candidates in one process or branch from a proof state. |
-| [Call Lean from Go](#call-lean-from-go) | Generate Go bindings for Lean exports. |
+| [Inspect and verify](#inspect-and-verify) | Read a theorem's type, trace its axioms, build pure-Go ASTs, and replay proofs. |
+| [Develop and search](#develop-and-search) | Elaborate propositions, fork isolated environments, repair proofs, or check unsaved buffers. |
+| [Call Lean from Go](#call-lean-from-go) | Generate checked direct or isolated Go bindings, pass closures, and handle rich types. |
 
 **Use trusted projects, packages and toolchains.** Lake builds, elaborators
 and tactics can run code with your permissions. You decide which statements
-and axioms to accept. The APIs are experimental.
+and axioms to accept. Public v1-track packages are documented in
+[stability](docs/stability.md); `exp/` packages remain experimental.
 
 ## Install
 
@@ -81,7 +82,9 @@ before and after each batch. A missing name fails the batch.
   what the built files contain. Rebuild after changing sources or imports.
 
 See [inspection](docs/inspection.md) for provenance, the query cache,
-project notation and compiler integration. For independent expectations,
+project notation and compiler integration. For pure-Go binder-aware ASTs
+(`expr`) and bridges from `environment.Node`, see
+[expressions and proofs](docs/expressions.md). For independent expectations,
 [MatchProposition](docs/synthesis.md) compares a compiled theorem's type
 with a closed proposition. Check its axioms and provenance separately.
 
@@ -89,6 +92,8 @@ with a closed proposition. Check its axioms and provenance separately.
 
 | Task | Tool |
 |---|---|
+| Elaborate, check proofs, and isolate environments | [proof](proof) ([verify example](examples/verify), [expressions](docs/expressions.md)) |
+| Retrieve lemmas, repair proofs, and replay | [proof](proof) ([repair example](examples/repair), [concurrency](docs/concurrency.md)) |
 | Get diagnostics on unsaved source | [editor](editor) |
 | Export proof terms or repeatedly check kernel expressions | [leancorpus and the persistent checker](docs/synthesis.md) |
 | Try tactics on independent checkpoints | [proofstate](exp/proofstate) |
@@ -97,7 +102,8 @@ with a closed proposition. Check its axioms and provenance separately.
 | Check Lean sources and Go bridges | [vet tools](exp/README.md) |
 
 A closed tactic goal is provisional. Verify the proof against the intended
-statement and axiom policy. [Proofbench](exp/proofbench) compares workflows
+statement and axiom policy (`proof.CoreAxiomPolicy()`, which rejects
+`sorryAx`). [Proofbench](exp/proofbench) compares workflows
 on a partial benchmark. [Challenge](exp/challenge) and the separate
 [Fuzztape module](exp/fuzztape) test claims against concrete examples.
 
@@ -113,28 +119,43 @@ CGO_ENABLED=0 go run ./examples/hello
 golean bind examples/hello Hello main | cmp - examples/hello/hello_gen.go
 ```
 
+For arbitrary-precision `Nat`/`Int`, signed integers, floats, composable
+containers, nested structures, inductive types, `IO`, `Except`,
+`OpenVerified`, and panic/cancellation-safe `OpenIsolated`, run
+`CGO_ENABLED=0 go run ./examples/native`. For calling Lean closures and
+passing Go callbacks to Lean (including `IO`, `Except`, and `Task.spawn`),
+run `CGO_ENABLED=0 go run ./examples/callbacks`.
+
 The [213 bound symbols](liblean/surface.json) target one runtime per
 process. Regenerate bindings and rebuild the library together. A direct
 call cannot be interrupted and a Lean panic can return a default value
-without a Go error. See [native calls](docs/native.md) and
-[supported types](docs/bind-types.md).
+without a Go error; use `OpenIsolated` when cancellation or panic detection
+is required. See [native calls](docs/native.md),
+[supported types](docs/bind-types.md), [callbacks](docs/callbacks.md), and
+[concurrency and lifetimes](docs/concurrency.md).
 
 ## Compatibility
 
 | Use | Tested Lean versions | Platforms |
 |---|---|---|
-| Subprocess CI | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64 |
-| Native bindings | 4.37.1 | macOS arm64, Linux arm64 |
+| Subprocess CI (`environment`, `compiler`, `replay`, `proof`) | 4.29.1, 4.34.0, 4.36.0, 4.37.1 | macOS arm64; cross-builds verified for Linux amd64/arm64 |
+| Native bindings (`lean`, `bind`, callbacks, `OpenIsolated`) | 4.37.1 | macOS arm64; Linux arm64 previously focused-checked |
 
-Linux arm64 also passed [focused query and compiler checks](docs/inspection.md#linux-checks).
-Linux amd64 remains experimental. See [toolchain checks](docs/inspection.md#selecting-tools-and-checking-pins)
-for the difference between project pins and native profiles.
+`liblean/target_linux_amd64.go` adds Linux amd64 target metadata and
+cross-builds (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) and `go vet` pass;
+native execution on `linux/amd64` has not yet been run locally. Run
+`golean qualify` to verify installed releases and observe exact
+`native_executed` vs `subprocess_passed` results. See
+[stability](docs/stability.md), [release checks](docs/releases.md), and
+[toolchain checks](docs/inspection.md#selecting-tools-and-checking-pins).
 
 ## Test loops
 
-Run `GOWORK=off go test -short ./...` for fast local checks or
-`GOWORK=off go test ./...` for the default suite. See
-[release checks](docs/releases.md) for live Lean tests and regeneration.
+Run `GOWORK=off go test -short ./...` for fast local checks,
+`GOWORK=off go test ./...` for the default suite, or
+`GOWORK=off go run ./cmd/golean qualify -native -json` to qualify installed
+Lean releases. See [release checks](docs/releases.md) for live Lean tests
+and regeneration.
 
 ## License
 
